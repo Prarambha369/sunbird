@@ -100,7 +100,10 @@ mod views;
 #[cfg(all(target_os = "linux", x86_desktop))] mod wheel;
 
 use std::{
-   collections::HashMap,
+   collections::{
+      BTreeSet,
+      HashMap,
+   },
    ffi::c_void,
    path::{
       Path,
@@ -131,6 +134,7 @@ use phoenix_runtime::{
    Notice,
    PageEvent,
    PageKind,
+   PageNode,
    PageSpec,
    PanelSpec,
    Picker,
@@ -199,8 +203,9 @@ fn page_modal(id: u64, page: &PageSpec) -> modal::PageModalSpec {
    let mut root = page.root.clone();
    let mut sections = Vec::with_capacity(2);
    // A page's last child, when it is a primary button, is its main action:
-   // drawn in the footer as Discord's dialogs do, and run by Enter.
-   let main = root.children.last().and_then(|last| {
+   // drawn in the footer as Discord's dialogs do, and run by Enter. A
+   // dialog brings its own footer.
+   let main = root.children.last().filter(|_| page.dialog.is_none()).and_then(|last| {
       match &last.kind {
          PageKind::Button {
             label,
@@ -226,11 +231,33 @@ fn page_modal(id: u64, page: &PageSpec) -> modal::PageModalSpec {
       page: id,
       root,
       on_event: Arc::new(move |event| phoenix_runtime::wasm_page_event(id, event)),
+      dialog: page.dialog.clone(),
    });
    modal::PageModalSpec {
       title: page.title.clone(),
       sections,
    }
+}
+
+/// Drops what the modal keeps for nodes no open page has: the ones closed
+/// pages had and the ones page `id` lost when it became `page`. A closing page
+/// can still draw its fields, so they go once the next page shows.
+fn forget_stale_nodes(id: u64, page: &PageSpec) {
+   fn keys_of(node: &PageNode, keys: &mut BTreeSet<u32>) {
+      keys.insert(node.key);
+      for child in &node.children {
+         keys_of(child, keys);
+      }
+   }
+   let mut keys = BTreeSet::new();
+   keys_of(&page.root, &mut keys);
+   if let Some(footer) = page.dialog.as_ref().and_then(|dialog| dialog.footer.as_ref()) {
+      keys_of(footer, &mut keys);
+   }
+   let open = PAGES.lock().unwrap_or_else(PoisonError::into_inner).clone();
+   modal::retain_tree_nodes(|shown, key| {
+      open.contains_key(&shown) && (shown != id || keys.contains(&key))
+   });
 }
 
 /// A `POST /ui/choose` or `POST /ui/sheet` body.
@@ -933,13 +960,19 @@ impl Platform for Desktop {
       if !modal::hooked() {
          return Err(UiRefusal::NotFoundInThisBuild);
       }
-      let dismissed: Arc<dyn Fn() + Send + Sync> =
-         Arc::new(move || phoenix_runtime::wasm_page_event(id, PageEvent::Dismissed));
+      let dismissed: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+         PAGES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&id);
+         phoenix_runtime::wasm_page_event(id, PageEvent::Dismissed);
+      });
       let shown = modal::open_page_closing(page_modal(id, page), Some(dismissed));
       PAGES
          .lock()
          .unwrap_or_else(PoisonError::into_inner)
          .insert(id, shown);
+      forget_stale_nodes(id, page);
       Ok(())
    }
 
@@ -951,6 +984,7 @@ impl Platform for Desktop {
          .copied();
       if let Some(shown) = shown {
          modal::replace_page(shown, page_modal(id, page));
+         forget_stale_nodes(id, page);
       }
    }
 

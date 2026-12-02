@@ -1318,26 +1318,11 @@ impl Builder {
       let pal = self.theme;
       let text = pal.text;
       let muted = pal.muted;
-      let mut picker = self.h_row(8.0, true);
-      self.input_surface(&mut picker);
-      self.style_div(&mut picker, |s| s.length(s.at.size[0], fraction(0.5)));
-      if let Some(label) = self.text_line(chosen, text, 15.0) {
-         picker = self.push_div(picker, label);
-      }
-      let chevron = if open { "\u{25b4}" } else { "\u{25be}" };
-      if let Some(chevron) = self.text_line(chevron, muted, 14.0) {
-         picker = self.push_div(picker, chevron);
-      }
-      let picker = clickable(picker, None);
+      let picker = clickable(self.dropdown_field(chosen, open, 0.5), None);
       if !open {
          return (picker, None);
       }
-      let mut menu = self.v_stack(2.0);
-      self.input_surface(&mut menu);
-      self.style_div(&mut menu, |s| {
-         s.lengths(&s.at.padding, gpui_px(4.0));
-         s.length(s.at.size[0], fraction(0.5));
-      });
+      let mut menu = self.dropdown_menu(0.5);
       let chosen_bg = chrome::Theme::alpha(pal.accent, 0.18);
       let accent = pal.accent;
       for (at, &(label, chosen)) in options.iter().enumerate() {
@@ -1363,6 +1348,34 @@ impl Builder {
          menu = self.push_div(menu, clickable(option, Some(at)));
       }
       (picker, Some(menu))
+   }
+
+   /// [`Self::dropdown`]'s picker, showing `chosen` and a chevron, `width` of
+   /// its parent wide.
+   fn dropdown_field(&self, chosen: &str, open: bool, width: f32) -> RawDiv {
+      let mut picker = self.h_row(8.0, true);
+      self.input_surface(&mut picker);
+      self.style_div(&mut picker, |s| s.length(s.at.size[0], fraction(width)));
+      if let Some(label) = self.text_line(chosen, self.theme.text, 15.0) {
+         picker = self.push_div(picker, label);
+      }
+      let chevron = if open { "\u{25b4}" } else { "\u{25be}" };
+      if let Some(chevron) = self.text_line(chevron, self.theme.muted, 14.0) {
+         picker = self.push_div(picker, chevron);
+      }
+      picker
+   }
+
+   /// [`Self::dropdown`]'s empty menu, to push the options into, `width` of
+   /// its parent wide.
+   fn dropdown_menu(&self, width: f32) -> RawDiv {
+      let mut menu = self.v_stack(2.0);
+      self.input_surface(&mut menu);
+      self.style_div(&mut menu, |s| {
+         s.lengths(&s.at.padding, gpui_px(4.0));
+         s.length(s.at.size[0], fraction(width));
+      });
+      menu
    }
 
    /// Draws `div` like Discord's text inputs: the darkest surface, a subtle
@@ -1551,6 +1564,17 @@ pub fn dropdown(
 ) -> Option<(RawDiv, Option<RawDiv>)> {
    let sym = SYMBOLS.get()?;
    Some(Builder::new(sym).dropdown(chosen, open, options, checks, clickable))
+}
+
+/// The picker and the empty menu of [`dropdown`], for menus whose options the
+/// caller draws. They take half their parent's width, or all of it when
+/// `fill`.
+pub fn dropdown_parts(chosen: &str, open: bool, fill: bool) -> Option<(RawDiv, Option<RawDiv>)> {
+   let sym = SYMBOLS.get()?;
+   let builder = Builder::new(sym);
+   let width = if fill { 1.0 } else { 0.5 };
+   let menu = open.then(|| builder.dropdown_menu(width));
+   Some((builder.dropdown_field(chosen, open, width), menu))
 }
 
 /// Shows the pointing hand over `div`, as over anything pressable.
