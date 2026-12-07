@@ -64,6 +64,7 @@ mod notices;
 mod observers;
 mod onboarding;
 mod os;
+mod pending_delete;
 mod reactions;
 mod ready;
 mod recovery;
@@ -519,6 +520,7 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
       feature("optimistic_delete", || {
          accessories::install_optimistic_delete(&image, &ix);
       });
+      feature("pending_delete", || pending_delete::install(&image, &ix));
    }
    #[cfg(arm64_desktop)]
    feature("message_writer", || message::writer::install(&ix));

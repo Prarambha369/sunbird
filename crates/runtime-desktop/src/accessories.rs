@@ -848,8 +848,8 @@ pub fn install_optimistic_delete(image: &Image<'static>, ix: &crate::located::La
    .map(|found| found.hooked(crate::X86_CODE));
    let (funcs, ids) = match found {
       Ok(Some(hooked)) => hooked,
-      // 2.0.100825 deletes a message once the server confirms it, so the
-      // `MESSAGE_DELETE` hooks see every delete and nothing is left to hook.
+      // 2498 and 2.0.100825 delete your own message through pending actions,
+      // which `pending_delete` hooks.
       Ok(None) => {
          log::info!(
             "desktop accessories: no same-client optimistic delete outside ephemeral dismissals"
