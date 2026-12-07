@@ -100,10 +100,7 @@ mod views;
 #[cfg(all(target_os = "linux", x86_desktop))] mod wheel;
 
 use std::{
-   collections::{
-      BTreeSet,
-      HashMap,
-   },
+   collections::HashMap,
    ffi::c_void,
    path::{
       Path,
@@ -201,10 +198,10 @@ static PAGES: LazyLock<Mutex<HashMap<u64, u64>>> = LazyLock::new(Mutex::default)
 /// Wasm page `id` as a modal page holding its tree.
 fn page_modal(id: u64, page: &PageSpec) -> modal::PageModalSpec {
    let mut root = page.root.clone();
-   let mut sections = Vec::with_capacity(2);
+   let mut sections = Vec::with_capacity(3);
    // A page's last child, when it is a primary button, is its main action:
-   // drawn in the footer as Discord's dialogs do, and run by Enter. A
-   // dialog brings its own footer.
+   // drawn in the footer as Discord's dialogs do, and run by Enter. A dialog
+   // has a footer of its own.
    let main = root.children.last().filter(|_| page.dialog.is_none()).and_then(|last| {
       match &last.kind {
          PageKind::Button {
@@ -227,11 +224,21 @@ fn page_modal(id: u64, page: &PageSpec) -> modal::PageModalSpec {
          }),
       }]));
    }
+   if let Some(dialog) = &page.dialog {
+      sections.push(modal::ModalSection::Dialog {
+         subtitle: dialog.subtitle.clone(),
+         size:     dialog.size,
+      });
+      let mut buttons = Vec::new();
+      if let Some(footer) = &dialog.footer {
+         footer_buttons(id, footer, &mut buttons);
+      }
+      sections.push(modal::ModalSection::Footer(buttons));
+   }
    sections.insert(0, modal::ModalSection::Tree {
       page: id,
       root,
       on_event: Arc::new(move |event| phoenix_runtime::wasm_page_event(id, event)),
-      dialog: page.dialog.clone(),
    });
    modal::PageModalSpec {
       title: page.title.clone(),
@@ -239,25 +246,32 @@ fn page_modal(id: u64, page: &PageSpec) -> modal::PageModalSpec {
    }
 }
 
-/// Drops what the modal keeps for nodes no open page has: the ones closed
-/// pages had and the ones page `id` lost when it became `page`. A closing page
-/// can still draw its fields, so they go once the next page shows.
-fn forget_stale_nodes(id: u64, page: &PageSpec) {
-   fn keys_of(node: &PageNode, keys: &mut BTreeSet<u32>) {
-      keys.insert(node.key);
-      for child in &node.children {
-         keys_of(child, keys);
-      }
+/// The buttons in a dialog's `footer` tree, in order. A disabled one draws as
+/// a secondary button and does nothing, so Enter skips it.
+fn footer_buttons(id: u64, node: &PageNode, buttons: &mut Vec<modal::ModalButton>) {
+   if let PageKind::Button {
+      label,
+      style,
+      active,
+      disabled,
+      ..
+   } = &node.kind
+   {
+      let (key, disabled) = (node.key, *disabled);
+      buttons.push(modal::ModalButton {
+         label:    label.clone(),
+         danger:   *style == ButtonStyle::Danger && !disabled,
+         primary:  (*style == ButtonStyle::Primary || *active) && !disabled,
+         on_press: Arc::new(move || {
+            if !disabled {
+               phoenix_runtime::wasm_page_event(id, PageEvent::Pressed(key));
+            }
+         }),
+      });
    }
-   let mut keys = BTreeSet::new();
-   keys_of(&page.root, &mut keys);
-   if let Some(footer) = page.dialog.as_ref().and_then(|dialog| dialog.footer.as_ref()) {
-      keys_of(footer, &mut keys);
+   for child in &node.children {
+      footer_buttons(id, child, buttons);
    }
-   let open = PAGES.lock().unwrap_or_else(PoisonError::into_inner).clone();
-   modal::retain_tree_nodes(|shown, key| {
-      open.contains_key(&shown) && (shown != id || keys.contains(&key))
-   });
 }
 
 /// A `POST /ui/choose` or `POST /ui/sheet` body.
@@ -972,7 +986,6 @@ impl Platform for Desktop {
          .lock()
          .unwrap_or_else(PoisonError::into_inner)
          .insert(id, shown);
-      forget_stale_nodes(id, page);
       Ok(())
    }
 
@@ -984,7 +997,6 @@ impl Platform for Desktop {
          .copied();
       if let Some(shown) = shown {
          modal::replace_page(shown, page_modal(id, page));
-         forget_stale_nodes(id, page);
       }
    }
 

@@ -38,31 +38,25 @@ use sunbird::plugin::{
    ui::{
       Action,
       Align,
-      Badge,
       Button,
       ButtonStyle,
-      Checkbox,
       Choice,
       Component,
-      Control,
       Decorator,
       Dialog,
       DialogSize,
-      Entry,
-      Justify,
-      Layout,
       MessageAction,
       Mounted,
       Node,
-      Picker,
       Piece,
       Rendered,
+      Select,
+      SelectEntry,
       Space,
       Stack,
-      Surface,
       Text,
       TextStyle,
-      Width,
+      UiError,
       add_message_action,
       add_profile_section,
       decorate,
@@ -113,11 +107,9 @@ enum Hook {
    Profile,
    Echo,
    Send,
-   Demo,
-   Range,
+   Dialog,
    Color,
-   Framed,
-   Reset,
+   Cancel,
    Done,
 }
 
@@ -134,54 +126,10 @@ struct Held {
    typo:      Pattern,
 }
 
-/// The dialog the header button opens, which shows the controls of
-/// `node.create-control`.
+/// The dialog the header button opens, and the line naming the pick.
 struct Demo {
    _dialog: Mounted,
-   range:   Node,
-   color:   Node,
-   framed:  Node,
-   frame:   Node,
-   bar:     Node,
-   badge:   Node,
-   filled:  f32,
-   tint:    Option<u32>,
-}
-
-impl Demo {
-   fn show(&self) {
-      let _ = self.bar.update_control(&Control::Progress(self.filled));
-      #[expect(
-         clippy::cast_possible_truncation,
-         clippy::cast_sign_loss,
-         reason = "0 to 100"
-      )]
-      let percent = (self.filled * 100.0).round() as u32;
-      let _ = self.badge.update_control(&Control::Badge(Badge {
-         text:  format!("{percent}%"),
-         color: self.tint,
-      }));
-   }
-
-   fn set_frame(&self, card: bool) {
-      self.frame.set_layout(Layout {
-         justify: Justify::Between,
-         grow:    false,
-         width:   Width::Fill,
-         padding: Space::Md,
-         surface: if card { Surface::Card } else { Surface::Inset },
-      });
-   }
-
-   fn reset(&mut self) {
-      self.filled = 0.5;
-      self.tint = None;
-      let _ = self.range.update_control(&ranges());
-      let _ = self.color.update_control(&colors());
-      let _ = self.framed.update_control(&framed());
-      self.set_frame(true);
-      self.show();
-   }
+   picked:  Node,
 }
 
 thread_local! {
@@ -189,197 +137,84 @@ thread_local! {
    static DEMO: RefCell<Option<Demo>> = const { RefCell::new(None) };
 }
 
-const RANGES: [(&str, &str, f32); 3] = [
-   ("day", "Day", 0.25),
-   ("week", "Week", 0.5),
-   ("month", "Month", 1.0),
-];
-const COLORS: [(&str, &str, u32); 3] = [
-   ("blurple", "Blurple", 0x0058_65F2),
-   ("green", "Green", 0x0023_A55A),
-   ("red", "Red", 0x00F2_3F43),
-];
+const COLORS: [(&str, &str); 3] = [("blurple", "Blurple"), ("green", "Green"), ("red", "Red")];
 
-fn entry(value: &str, label: &str, detail: Option<String>, disabled: bool) -> Entry {
-   Entry {
-      value: value.to_owned(),
-      label: label.to_owned(),
-      description: None,
-      detail,
-      icon: None,
-      disabled,
-   }
-}
-
-fn ranges() -> Control {
-   Control::Segmented(Picker {
-      entries:     RANGES
-         .iter()
-         .map(|&(value, label, _)| entry(value, label, None, false))
-         .collect(),
-      selected:    Some("week".to_owned()),
-      placeholder: String::new(),
+fn line(value: String, style: TextStyle) -> Component {
+   Component::Text(Text {
+      value,
+      style,
+      color: None,
    })
 }
 
-fn colors() -> Control {
-   let mut entries: Vec<Entry> = COLORS
+fn picked(value: &str) -> Component {
+   let label = COLORS
       .iter()
-      .map(|&(value, label, rgb)| entry(value, label, Some(format!("#{rgb:06X}")), false))
-      .collect();
-   entries.push(entry("gold", "Gold", Some("Not yet".to_owned()), true));
-   Control::Select(Picker {
-      entries,
-      selected: None,
-      placeholder: "Accent color".to_owned(),
-   })
+      .find(|color| color.0 == value)
+      .map_or(value, |color| color.1);
+   line(format!("Picked {label}"), TextStyle::Muted)
 }
 
-fn framed() -> Control {
-   Control::Checkbox(Checkbox {
-      label:       "Raised card".to_owned(),
-      description: Some("Unchecked, the box below sinks in".to_owned()),
-      checked:     true,
-      disabled:    false,
-   })
-}
-
-fn open_demo() -> Result<(), String> {
-   let ui = |err: sunbird::plugin::ui::UiError| err.name().to_owned();
-   let stack = |row: bool| {
-      let stack = Stack {
-         gap:   Space::Md,
-         align: if row { Align::Center } else { Align::Stretch },
-         wrap:  false,
-      };
-      Node::create(
-         Hook::Demo.into(),
-         &if row {
-            Component::Row(stack)
-         } else {
-            Component::Column(stack)
-         },
-      )
-      .map_err(ui)
+/// A dialog with a select, and Cancel and Done in its footer.
+fn open_demo() -> Result<Demo, UiError> {
+   let stack = |gap| {
+      Stack {
+         gap,
+         align: Align::Stretch,
+         wrap: false,
+      }
    };
-   let label = |value: &str| {
-      Node::create(
-         Hook::Demo.into(),
-         &Component::Text(Text {
-            value: value.to_owned(),
-            style: TextStyle::Label,
-            color: None,
-         }),
-      )
-      .map_err(ui)
-   };
-   let control =
-      |tag: Hook, control: &Control| Node::create_control(tag.into(), control).map_err(ui);
-   let button = |tag: Hook, label: &str, style: ButtonStyle| {
-      Node::create(
-         tag.into(),
-         &Component::Button(Button {
-            label: label.to_owned(),
-            icon: None,
-            style,
-            active: false,
-            disabled: false,
-         }),
-      )
-      .map_err(ui)
-   };
+   let root = Node::create(Hook::Dialog.into(), &Component::Column(stack(Space::Sm)))?;
+   root.insert(
+      &Node::create(
+         Hook::Dialog.into(),
+         &line("Accent color".to_owned(), TextStyle::Label),
+      )?,
+      None,
+   );
+   let select = Node::create_select(Hook::Color.into(), &Select {
+      entries:  COLORS
+         .iter()
+         .map(|&(value, label)| {
+            SelectEntry {
+               value: value.to_owned(),
+               label: label.to_owned(),
+            }
+         })
+         .collect(),
+      selected: Some(COLORS[0].0.to_owned()),
+   })?;
+   root.insert(&select, None);
+   let picked = Node::create(Hook::Dialog.into(), &picked(COLORS[0].0))?;
+   root.insert(&picked, None);
 
-   let root = stack(false)?;
-   root.insert(&label("Range")?, None);
-   let range = control(Hook::Range, &ranges())?;
-   root.insert(&range, None);
-   root.insert(&label("Badge color")?, None);
-   let color = control(Hook::Color, &colors())?;
-   root.insert(&color, None);
-   let framed = control(Hook::Framed, &framed())?;
-   root.insert(&framed, None);
-
-   let frame = stack(true)?;
-   let bar = control(Hook::Demo, &Control::Progress(0.0))?;
-   bar.set_layout(Layout {
-      justify: Justify::Start,
-      grow:    true,
-      width:   Width::Fill,
-      padding: Space::None,
-      surface: Surface::None,
-   });
-   let badge = control(
-      Hook::Demo,
-      &Control::Badge(Badge {
-         text:  String::new(),
-         color: None,
-      }),
-   )?;
-   frame.insert(&bar, None);
-   frame.insert(&badge, None);
-   root.insert(&frame, None);
-
-   let footer = stack(true)?;
-   footer.insert(&button(Hook::Reset, "Reset", ButtonStyle::Danger)?, None);
-   footer.insert(&button(Hook::Done, "Done", ButtonStyle::Primary)?, None);
+   let footer = Node::create(Hook::Dialog.into(), &Component::Row(stack(Space::Sm)))?;
+   for (tag, label, style) in [
+      (Hook::Cancel, "Cancel", ButtonStyle::Secondary),
+      (Hook::Done, "Done", ButtonStyle::Primary),
+   ] {
+      let button = Node::create(tag.into(), &Component::Button(Button {
+         label: label.to_owned(),
+         icon: None,
+         style,
+         active: false,
+         disabled: false,
+      }))?;
+      footer.insert(&button, None);
+   }
    let dialog = open_dialog(
       &Dialog {
-         title:    "Controls".to_owned(),
-         icon:     None,
-         subtitle: Some("What node.create-control draws".to_owned()),
-         size:     DialogSize::Medium,
+         title:    "Example dialog".to_owned(),
+         subtitle: Some("A select and footer buttons from ui.open-dialog".to_owned()),
+         size:     DialogSize::Small,
       },
       &root,
       Some(&footer),
-   )
-   .map_err(ui)?;
-   let mut demo = Demo {
+   )?;
+   Ok(Demo {
       _dialog: dialog,
-      range,
-      color,
-      framed,
-      frame,
-      bar,
-      badge,
-      filled: 0.5,
-      tint: None,
-   };
-   demo.reset();
-   DEMO.set(Some(demo));
-   Ok(())
-}
-
-/// Answers the demo dialog's controls.
-fn demo_event(tag: Hook, event: &Event) {
-   if matches!(
-      (tag, event),
-      (Hook::Demo, Event::Dismissed) | (Hook::Done, Event::Press)
-   ) {
-      DEMO.take();
-      return;
-   }
-   DEMO.with_borrow_mut(|demo| {
-      let Some(demo) = demo else {
-         return;
-      };
-      match (tag, event) {
-         (Hook::Range, Event::Input(value)) => {
-            if let Some(&(_, _, filled)) = RANGES.iter().find(|range| range.0 == value.as_str()) {
-               demo.filled = filled;
-            }
-         },
-         (Hook::Color, Event::Input(value)) => {
-            demo.tint = COLORS
-               .iter()
-               .find(|color| color.0 == value.as_str())
-               .map(|color| color.2);
-         },
-         (Hook::Framed, Event::Toggled(card)) => demo.set_frame(*card),
-         (Hook::Reset, Event::Press) => demo.reset(),
-         _ => return,
-      }
-      demo.show();
-   });
+      picked,
+   })
 }
 
 fn button(tag: Hook, label: &str, icon: &str) -> Result<(Node, Mounted), String> {
@@ -493,15 +328,30 @@ impl Plugin for Example {
    }
 
    async fn ui_event(tag: Hook, event: Event, place: Place) {
-      demo_event(tag, &event);
+      match (tag, &event) {
+         (Hook::Color, Event::Input(value)) => {
+            DEMO.with_borrow(|demo| {
+               if let Some(demo) = demo {
+                  let _ = demo.picked.update(&picked(value));
+               }
+            });
+         },
+         (Hook::Cancel | Hook::Done, Event::Press) | (Hook::Dialog, Event::Dismissed) => {
+            DEMO.take();
+         },
+         _ => {},
+      }
       if !matches!(event, Event::Press) {
          return;
       }
       match tag {
          Hook::Header => {
-            if let Err(err) = open_demo() {
-               let channel = place.channel.map_or_else(String::new, |id| id.to_string());
-               toast(&format!("no dialog in {channel}: {err}"));
+            match open_demo() {
+               Ok(demo) => DEMO.set(Some(demo)),
+               Err(err) => {
+                  let channel = place.channel.map_or_else(String::new, |id| id.to_string());
+                  toast(&format!("no dialog in {channel}: {}", err.name()));
+               },
             }
          },
          Hook::Shrug => {

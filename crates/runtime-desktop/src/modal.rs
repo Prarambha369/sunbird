@@ -8,7 +8,10 @@
 //! overlays.
 
 use std::{
-   collections::HashMap,
+   collections::{
+      BTreeSet,
+      HashMap,
+   },
    ffi::c_void,
    mem::MaybeUninit,
    ops::{
@@ -44,11 +47,12 @@ use phoenix_hook::image::Image;
 use phoenix_runtime::{
    Align,
    ButtonStyle,
-   DialogSpec,
+   DialogSize,
    IconSpec,
    PageEvent,
    PageKind,
    PageNode,
+   SelectEntry,
    TextStyle,
    highlight::{
       self,
@@ -189,6 +193,12 @@ pub enum ModalSection {
    },
    /// Buttons in a page's footer, left of its Close.
    Footer(Vec<ModalButton>),
+   /// Makes the page a plugin's dialog: `subtitle` under its title, `size`
+   /// its width, and its `Footer` buttons in place of Close.
+   Dialog {
+      subtitle: Option<String>,
+      size:     DialogSize,
+   },
    Code {
       title:     Option<String>,
       text:      String,
@@ -216,12 +226,10 @@ pub enum ModalSection {
       on_change:   Arc<dyn Fn(String) + Send + Sync>,
    },
    /// A wasm plugin's node tree, drawn as built, reporting to `on_event`.
-   /// With `dialog`, the modal takes its subtitle, size and footer.
    Tree {
       page:     u64,
       root:     PageNode,
       on_event: Arc<dyn Fn(PageEvent) + Send + Sync>,
-      dialog:   Option<DialogSpec>,
    },
    /// A dropdown showing `chosen`. `toggle` opens and closes its menu of
    /// `options` (label, whether chosen, what picking it does), drawn under it
@@ -1040,26 +1048,6 @@ struct PageFieldState {
 /// Page text boxes by section id, kept while Discord runs.
 static PAGE_FIELDS: LazyLock<Mutex<HashMap<String, PageFieldState>>> =
    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-/// What starts the id of a wasm page tree's nodes, followed by the page id and
-/// the node key.
-const TREE_ID: &str = "sunbird-tree-";
-
-/// Drops the text boxes and open selects of wasm page nodes `live` rejects,
-/// by page id and node key.
-pub fn retain_tree_nodes(live: impl Fn(u64, u32) -> bool) {
-   PAGE_FIELDS
-      .lock()
-      .unwrap_or_else(PoisonError::into_inner)
-      .retain(|id, _| tree_node(id).is_none_or(|(page, key)| live(page, key)));
-   controls::retain_selects(&live);
-}
-
-/// The page id and node key in a wasm page tree's node id.
-fn tree_node(id: &str) -> Option<(u64, u32)> {
-   let (page, key) = id.strip_prefix(TREE_ID)?.split_once('-')?;
-   Some((page.parse().ok()?, key.parse().ok()?))
-}
 
 type PageJob = Box<dyn FnOnce() + Send>;
 
@@ -3345,7 +3333,7 @@ fn build_page_body(
             block = gpui::push_div(block, row);
             body = gpui::push_div(body, block);
          },
-         ModalSection::Footer(_) => {},
+         ModalSection::Footer(_) | ModalSection::Dialog { .. } => {},
          ModalSection::Text { title, text } => {
             let mut block = titled_block(6.0, None, title.as_deref())?;
             for line in text.lines() {
@@ -3436,44 +3424,16 @@ fn build_page_body(
             toggle,
             options,
          } => {
-            let mut block = titled_block(6.0, Some(label), description.as_deref())?;
-            // Discord's own single select, where this build has one.
-            if !checks && gpui::supports_push_any() {
-               let labels: Vec<&str> = options.iter().map(|(label, ..)| label.as_str()).collect();
-               let picked = options.iter().position(|(_, chosen, _)| *chosen);
-               let presses = options.iter().map(|(.., press)| Arc::clone(press)).collect();
-               let action = register_modal_action(ModalAction::Select(presses));
-               if let Some(mut select) =
-                  gpui::native_select(id, &labels, picked, &raw const MODAL_SELECT_VTBL, action)
-                  && gpui::push_any(&mut block, &mut select)
-               {
-                  body = gpui::push_div(body, block);
-                  continue;
-               }
-            }
-            let labels: Vec<(&str, bool)> = options
-               .iter()
-               .map(|(label, chosen, _)| (label.as_str(), *chosen))
-               .collect();
-            let pressable = |mut div: RawDiv, at: Option<usize>| {
-               let press = at.map_or(toggle, |at| &options[at].2);
-               let action = register_modal_action(ModalAction::PageButton(Arc::clone(press)));
-               gpui::pointing(&mut div);
-               if !listen_mouse_down(&mut div, (action + 1) as *mut u8, &MODAL_PRESS_VTBL)
-                  && !SELECT_UNPRESSABLE.swap(true, Ordering::Relaxed)
-               {
-                  log::warn!("desktop modal: no mouse-down listener, selects can't be pressed");
-               }
-               div
+            let block = titled_block(6.0, Some(label), description.as_deref())?;
+            let select = Select {
+               id,
+               chosen,
+               open: *open,
+               checks: *checks,
+               toggle,
+               options,
             };
-            if let Some((picker, menu)) = gpui::dropdown(chosen, *open, &labels, *checks, pressable)
-            {
-               block = gpui::push_div(block, picker);
-               if let Some(menu) = menu {
-                  block = gpui::push_div(block, menu);
-               }
-            }
-            body = gpui::push_div(body, block);
+            body = gpui::push_div(body, select.push(block));
          },
          ModalSection::Field {
             id,
@@ -3497,7 +3457,6 @@ fn build_page_body(
             page,
             root,
             on_event,
-            ..
          } => {
             let tree = Tree {
                msym,
@@ -3515,6 +3474,66 @@ fn build_page_body(
    Some(body)
 }
 
+/// Discord's own single select where this build has one, else Sunbird's
+/// dropdown showing `chosen`, with its menu of `options` (label, whether
+/// chosen, what picking it does) under it while `open`, checkmarks on chosen
+/// options when `checks`, and `toggle` opening and closing it.
+struct Select<'a> {
+   id:      &'a str,
+   chosen:  &'a str,
+   open:    bool,
+   checks:  bool,
+   toggle:  &'a OnPress,
+   options: &'a [(String, bool, OnPress)],
+}
+
+impl Select<'_> {
+   /// `block` with the select at its end.
+   fn push(&self, mut block: RawDiv) -> RawDiv {
+      let options = self.options;
+      if !self.checks && gpui::supports_push_any() {
+         let labels: Vec<&str> = options.iter().map(|(label, ..)| label.as_str()).collect();
+         let picked = options.iter().position(|(_, chosen, _)| *chosen);
+         let presses = options.iter().map(|(.., press)| Arc::clone(press)).collect();
+         let action = register_modal_action(ModalAction::Select(presses));
+         if let Some(mut select) =
+            gpui::native_select(self.id, &labels, picked, &raw const MODAL_SELECT_VTBL, action)
+            && gpui::push_any(&mut block, &mut select)
+         {
+            return block;
+         }
+      }
+      let labels: Vec<(&str, bool)> = options
+         .iter()
+         .map(|(label, chosen, _)| (label.as_str(), *chosen))
+         .collect();
+      let pressable = |mut div: RawDiv, at: Option<usize>| {
+         let press = at.map_or(self.toggle, |at| &options[at].2);
+         let action = register_modal_action(ModalAction::PageButton(Arc::clone(press)));
+         gpui::pointing(&mut div);
+         if !listen_mouse_down(&mut div, (action + 1) as *mut u8, &MODAL_PRESS_VTBL)
+            && !SELECT_UNPRESSABLE.swap(true, Ordering::Relaxed)
+         {
+            log::warn!("desktop modal: no mouse-down listener, selects can't be pressed");
+         }
+         div
+      };
+      if let Some((picker, menu)) =
+         gpui::dropdown(self.chosen, self.open, &labels, self.checks, pressable)
+      {
+         block = gpui::push_div(block, picker);
+         if let Some(menu) = menu {
+            block = gpui::push_div(block, menu);
+         }
+      }
+      block
+   }
+}
+
+/// The wasm page selects whose Sunbird dropdown is open, by page and node
+/// key. Discord's own select keeps its menu open itself.
+static OPEN_SELECTS: Mutex<BTreeSet<(u64, u32)>> = Mutex::new(BTreeSet::new());
+
 /// What drawing a wasm page's tree needs at every node.
 struct Tree<'a> {
    msym:     &'a ModalSymbols,
@@ -3526,7 +3545,7 @@ struct Tree<'a> {
 
 impl Tree<'_> {
    fn id(&self, node: &PageNode) -> String {
-      format!("{TREE_ID}{}-{}", self.page, node.key)
+      format!("sunbird-tree-{}-{}", self.page, node.key)
    }
 
    fn children(&self, mut div: RawDiv, node: &PageNode) -> RawDiv {
@@ -3539,14 +3558,6 @@ impl Tree<'_> {
    }
 
    fn build(&self, node: &PageNode) -> Option<RawDiv> {
-      let div = self.draw(node)?;
-      Some(match &node.layout {
-         Some(layout) => controls::laid_out(div, layout),
-         None => div,
-      })
-   }
-
-   fn draw(&self, node: &PageNode) -> Option<RawDiv> {
       match &node.kind {
          PageKind::Row { gap, align, wrap } => {
             let mut row = gpui::h_row(gap.px(), false)?;
@@ -3641,9 +3652,60 @@ impl Tree<'_> {
          },
          PageKind::Icon(IconSpec::Url(url)) => image_div(url, 20, 20),
          PageKind::Image { url, width, height } => image_div(url, *width, *height),
-         // The kinds `control` adds.
-         _ => self.control(node),
+         PageKind::Select { entries, selected } => self.select(node, entries, selected.as_deref()),
       }
+   }
+
+   fn select(
+      &self,
+      node: &PageNode,
+      entries: &[SelectEntry],
+      selected: Option<&str>,
+   ) -> Option<RawDiv> {
+      let at = (self.page, node.key);
+      let set_open = move |open: bool| {
+         let mut selects = OPEN_SELECTS.lock().unwrap_or_else(PoisonError::into_inner);
+         if open {
+            selects.insert(at);
+         } else {
+            selects.remove(&at);
+         }
+         drop(selects);
+         force_redraw();
+      };
+      let options = entries
+         .iter()
+         .map(|entry| {
+            let on_event = Arc::clone(self.on_event);
+            let (key, value) = (node.key, entry.value.clone());
+            let press: OnPress = Arc::new(move || {
+               set_open(false);
+               on_event(PageEvent::Typed(key, value.clone()));
+            });
+            (entry.label.clone(), selected == Some(entry.value.as_str()), press)
+         })
+         .collect::<Vec<_>>();
+      let open = OPEN_SELECTS
+         .lock()
+         .unwrap_or_else(PoisonError::into_inner)
+         .contains(&at);
+      let toggle: OnPress = Arc::new(move || set_open(!open));
+      let chosen = options
+         .iter()
+         .find_map(|(label, chosen, _)| chosen.then_some(label.as_str()))
+         .unwrap_or_default();
+      let mut block = gpui::v_stack(0.0)?;
+      gpui::style_div(&mut block, |s| s.length(s.at.size[0], W_FULL));
+      let id = self.id(node);
+      let select = Select {
+         id: &id,
+         chosen,
+         open,
+         checks: false,
+         toggle: &toggle,
+         options: &options,
+      };
+      Some(select.push(block))
    }
 
    fn button(
@@ -3939,13 +4001,12 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
       make_modal_button(id, label, variant, BtnSize::Medium, action)
    };
 
-   let (title, subtitle, size_code, body_opt, footer_buttons, icon): (
+   let (title, subtitle, size_code, body_opt, footer_buttons): (
       String,
       Option<String>,
       u8,
       Option<RawDiv>,
       Vec<RawButton>,
-      Option<IconSpec>,
    ) = match modal_snapshot {
       Snapshot::Page(spec) => {
          let body = build_page_body(msym, &spec, instance_id, window, app);
@@ -3956,20 +4017,17 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
             }
          });
          let buttons = buttons.flatten().collect::<Vec<_>>();
-         let own = spec.sections.iter().find_map(|section| {
+         let frame = spec.sections.iter().find_map(|section| {
             match section {
-               ModalSection::Tree {
-                  page,
-                  on_event,
-                  dialog: Some(dialog),
-                  ..
-               } => Some((*page, on_event, dialog)),
+               ModalSection::Dialog { subtitle, size } => Some((subtitle.clone(), *size)),
                _ => None,
             }
          });
          // A page with a main action closes on Cancel left of it, as Discord's
-         // own dialogs do; others close on Close, rightmost.
-         let dialog = own.is_none() && buttons.iter().any(|button| button.primary);
+         // own dialogs do; others close on Close, rightmost. A plugin's dialog
+         // has the footer it built, or Close.
+         let dialog = frame.is_none() && buttons.iter().any(|button| button.primary);
+         let close = !dialog && (frame.is_none() || buttons.is_empty());
          let mut footer = Vec::new();
          if dialog {
             footer.extend(footer_button(
@@ -3994,21 +4052,7 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
                ModalAction::PageButton(Arc::clone(&button.on_press)),
             ));
          }
-         let (subtitle, size, icon, own_footer) = if let Some((page, on_event, dialog)) = own {
-            if let Some(buttons) = &dialog.footer {
-               footer.extend(controls::footer_buttons(page, buttons, on_event));
-            }
-            (
-               dialog.subtitle.clone(),
-               controls::dialog_scale(dialog.size),
-               dialog.icon.clone(),
-               dialog.footer.is_some(),
-            )
-         } else {
-            (None, 3, None, false)
-         };
-         // A dialog's own footer buttons replace Close.
-         if !dialog && !own_footer {
+         if close {
             footer.extend(footer_button(
                "sunbird-modal-close",
                "Close",
@@ -4016,7 +4060,16 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
                ModalAction::Close,
             ));
          }
-         (spec.title, subtitle, size, body, footer, icon)
+         // Mana's `ModalSize`: Choice dialogs are medium and pages large.
+         let (subtitle, size) = frame.map_or((None, 3), |(subtitle, size)| {
+            let size = match size {
+               DialogSize::Small => 1,
+               DialogSize::Medium => 2,
+               DialogSize::Large => 3,
+            };
+            (subtitle, size)
+         });
+         (spec.title, subtitle, size, body, footer)
       },
       Snapshot::Choice(spec) => {
          // A dialog's options are its footer buttons, the first one rightmost
@@ -4055,7 +4108,7 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
             sections,
          };
          let body = build_page_body(msym, &spec, instance_id, window, app);
-         (spec.title, None, 2, body, footer, None)
+         (spec.title, None, 2, body, footer)
       },
       Snapshot::CodeEditor(ed) => {
          let mut body = gpui::v_stack(10.0);
@@ -4149,7 +4202,6 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
             3,
             body,
             footer.into_iter().flatten().collect(),
-            None,
          )
       },
       Snapshot::InstallUrl(inst) => {
@@ -4222,17 +4274,12 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
                )
             },
          };
-         (title, subtitle, 2, body, footer, None)
+         (title, subtitle, 2, body, footer)
       },
    };
 
    let mut body_div = body_opt?;
    let close_rc = gpui::alloc_rc_u64(0)?;
-   let icon = icon.as_ref().and_then(controls::title_icon);
-   let title = match icon {
-      Some(_) => controls::icon_title(&title),
-      None => title,
-   };
 
    // Build `mana_html::hosted::modal::Modal`.
    let at = &msym.layout;
@@ -4262,10 +4309,6 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
       let mut any = MaybeUninit::<RawAnyElement>::uninit();
       (msym.modal_into_any)(any.as_mut_ptr(), &raw mut m);
       any.assume_init()
-   };
-   let modal_any = match icon {
-      Some(icon) => controls::with_title_icon(modal_any, icon)?,
-      None => modal_any,
    };
 
    let alpha = progress.clamp(0.0, 1.0);
@@ -4306,8 +4349,6 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
 
    Some(gpui::push_div(scrim, card))
 }
-
-mod controls;
 
 #[cfg(test)]
 mod tests {

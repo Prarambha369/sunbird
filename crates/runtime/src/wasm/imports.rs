@@ -1850,23 +1850,6 @@ impl Guest {
          ui::Component::Button(button) => button.icon.as_ref().and_then(icon_uri),
          _ => None,
       };
-      self.image_allowed(uri)
-   }
-
-   fn control_allowed(&self, control: &ui::Control) -> Result<(), ui::UiError> {
-      let (ui::Control::Radio(picker)
-      | ui::Control::Select(picker)
-      | ui::Control::Segmented(picker)) = control
-      else {
-         return Ok(());
-      };
-      picker
-         .entries
-         .iter()
-         .try_for_each(|entry| self.image_allowed(entry.icon.as_ref().and_then(icon_uri)))
-   }
-
-   fn image_allowed(&self, uri: Option<&str>) -> Result<(), ui::UiError> {
       match uri {
          Some(uri) if !self.plugin.permissions.image(uri) => Err(ui::UiError::Refused),
          _ => Ok(()),
@@ -2148,60 +2131,46 @@ impl ui::HostNode for Guest {
       let Ok(tree) = self.tree(&node) else {
          return;
       };
-      let mut data = lock(&tree);
-      data.typed = Some(text);
-      data.rekey();
-      drop(data);
+      lock(&tree).typed = Some(text);
       pages::redraw(&tree);
    }
 
-   fn create_control(
+   fn create_select(
       &mut self,
       tag: u32,
-      control: ui::Control,
+      select: ui::Select,
    ) -> Result<Resource<Node>, ui::UiError> {
-      self.control_allowed(&control)?;
       self
          .table
-         .push(Node(NodeData::new(tag, Made::Control(control))))
+         .push(Node(NodeData::new(tag, Made::Select(select))))
          .map_err(|_| ui::UiError::NotOnThisPlatform)
    }
 
-   fn update_control(
+   fn update_select(
       &mut self,
       node: Resource<Node>,
-      control: ui::Control,
+      select: ui::Select,
    ) -> Result<(), ui::UiError> {
-      self.control_allowed(&control)?;
       let tree = self.tree(&node)?;
       let mut data = lock(&tree);
-      let Made::Control(known) = &data.made else {
-         return Err(ui::UiError::WrongKind);
-      };
-      if std::mem::discriminant(known) != std::mem::discriminant(&control) {
+      if !matches!(data.made, Made::Select(_)) {
          return Err(ui::UiError::WrongKind);
       }
-      data.made = Made::Control(control);
+      data.made = Made::Select(select);
       // The plugin's pick replaces the user's.
       data.typed = None;
-      data.checked = None;
       drop(data);
       pages::redraw(&tree);
       Ok(())
    }
 
-   fn set_layout(&mut self, node: Resource<Node>, layout: ui::Layout) {
-      let Ok(tree) = self.tree(&node) else {
-         return;
-      };
-      lock(&tree).layout = Some(layout);
-      pages::redraw(&tree);
-   }
-
    fn set_code_highlight(&mut self, node: Resource<Node>, enabled: bool) -> Result<(), ui::UiError> {
       let tree = self.tree(&node)?;
       let mut data = lock(&tree);
-      if !matches!(data.component(), Some(ui::Component::Text(text)) if text.style == ui::TextStyle::Code) {
+      let code = |component: &ui::Component| {
+         matches!(component, ui::Component::Text(text) if text.style == ui::TextStyle::Code)
+      };
+      if !data.component().is_some_and(code) {
          return Err(ui::UiError::WrongKind);
       }
       data.highlight = enabled;
@@ -2368,7 +2337,6 @@ impl ui::Host for Guest {
       root: Resource<Node>,
       footer: Option<Resource<Node>>,
    ) -> Result<Resource<Mounted>, ui::UiError> {
-      self.image_allowed(dialog.icon.as_ref().and_then(icon_uri))?;
       self.show_dialog(dialog, &root, footer.as_ref())
    }
 
