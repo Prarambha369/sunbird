@@ -982,7 +982,8 @@ pub struct OptimisticDelete {
    pub sibling:           usize,
    pub sibling_ids:       DeleteIds,
    /// Whether only the dismissal of ephemeral messages runs the sibling, as
-   /// on 2498 and 2.0.100825, where deleting a message waits for the server.
+   /// on 2498 and 2.0.100825, which delete your own message through pending
+   /// actions ([`super::pending`]).
    pub sibling_ephemeral: bool,
    /// `Store::delete_message`, which the message menu runs, and its copies
    /// for other message maps, sorted.

@@ -59,6 +59,8 @@ pub mod message_fade;
 pub mod modal;
 pub mod menu;
 #[cfg(desktop_locators)]
+pub mod pending;
+#[cfg(desktop_locators)]
 pub mod profile_roles;
 #[cfg(desktop_locators)]
 pub mod rail;
@@ -1228,6 +1230,15 @@ pub const LOCATORS: &[Locator] = &[
                ephemeral(found.sibling_ephemeral)
             )
          })
+      },
+   },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "pending delete",
+      families: DESKTOP,
+      run:      |ix| {
+         pending::pending_delete(ix)
+            .map(|found| format!("record {:#x}, remove {:#x}", found.record, found.remove))
       },
    },
    #[cfg(desktop_locators)]
