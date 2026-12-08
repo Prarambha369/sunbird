@@ -6,6 +6,7 @@
 //! loads a `Location`.
 
 pub mod progress;
+pub mod radio;
 pub mod segmented;
 
 use crate::{

@@ -660,6 +660,12 @@ pub const LOCATORS: &[Locator] = &[
    },
    #[cfg(desktop_locators)]
    Locator {
+      name:     "radio group",
+      families: DESKTOP,
+      run:      |ix| hosted::radio::radio(ix).map(|found| hosted::shown(found.as_ref())),
+   },
+   #[cfg(desktop_locators)]
+   Locator {
       name:     "segmented control",
       families: DESKTOP,
       run:      |ix| hosted::segmented::segmented(ix).map(|found| hosted::shown(found.as_ref())),
