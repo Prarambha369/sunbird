@@ -53,6 +53,7 @@ use crate::{
    IconSpec,
    MenuEntry,
    MountSlot,
+   PageControl,
    PanelButtonSpec,
    PanelSpec,
    ProgressSpec,
@@ -1993,6 +1994,41 @@ impl ui::HostUserPanel for Guest {
    }
 }
 
+impl Guest {
+   /// A node drawing `made`, a control only the platform's own component
+   /// draws, where the platform has it.
+   fn create_control(
+      &mut self,
+      tag: u32,
+      control: PageControl,
+      made: Made,
+   ) -> Result<Resource<Node>, ui::UiError> {
+      crate::platform()
+         .ok_or(ui::UiError::NotOnThisPlatform)?
+         .page_control(control)
+         .map_err(refusal)?;
+      self
+         .table
+         .push(Node(NodeData::new(tag, made)))
+         .map_err(|_| ui::UiError::NotOnThisPlatform)
+   }
+
+   /// Swaps what `node` draws for `made`, of the same kind of control. The
+   /// plugin's pick or state replaces the user's.
+   fn update_made(&self, node: &Resource<Node>, made: Made) -> Result<(), ui::UiError> {
+      let tree = self.tree(node)?;
+      let mut data = lock(&tree);
+      if std::mem::discriminant(&data.made) != std::mem::discriminant(&made) {
+         return Err(ui::UiError::WrongKind);
+      }
+      data.made = made;
+      data.typed = None;
+      drop(data);
+      pages::redraw(&tree);
+      Ok(())
+   }
+}
+
 fn button_of(node: &NodeData) -> Option<ButtonSpec> {
    let Some(ui::Component::Button(button)) = node.component() else {
       return None;
@@ -2151,17 +2187,23 @@ impl ui::HostNode for Guest {
       node: Resource<Node>,
       select: ui::Select,
    ) -> Result<(), ui::UiError> {
-      let tree = self.tree(&node)?;
-      let mut data = lock(&tree);
-      if !matches!(data.made, Made::Select(_)) {
-         return Err(ui::UiError::WrongKind);
-      }
-      data.made = Made::Select(select);
-      // The plugin's pick replaces the user's.
-      data.typed = None;
-      drop(data);
-      pages::redraw(&tree);
-      Ok(())
+      self.update_made(&node, Made::Select(select))
+   }
+
+   fn create_segmented(
+      &mut self,
+      tag: u32,
+      select: ui::Select,
+   ) -> Result<Resource<Node>, ui::UiError> {
+      self.create_control(tag, PageControl::Segmented, Made::Segmented(select))
+   }
+
+   fn update_segmented(
+      &mut self,
+      node: Resource<Node>,
+      select: ui::Select,
+   ) -> Result<(), ui::UiError> {
+      self.update_made(&node, Made::Segmented(select))
    }
 
    fn set_code_highlight(&mut self, node: Resource<Node>, enabled: bool) -> Result<(), ui::UiError> {

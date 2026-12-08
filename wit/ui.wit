@@ -131,6 +131,12 @@ interface ui {
       create-select: static func(tag: u32, select: select) -> result<node, ui-error>;
       /// `wrong-kind` on a node not made with `create-select`.
       update-select: func(select: select) -> result<_, ui-error>;
+      /// Discord's segmented control over `select`'s entries, as wide as they are. A pick sends
+      /// `input` with its value. Desktop builds without Discord's control refuse it with
+      /// `not-found-in-this-build`, and phones with `not-on-this-platform`.
+      create-segmented: static func(tag: u32, select: select) -> result<node, ui-error>;
+      /// `wrong-kind` on a node not made with `create-segmented`.
+      update-segmented: func(select: select) -> result<_, ui-error>;
    }
 
    /// 0xAARRGGBB.

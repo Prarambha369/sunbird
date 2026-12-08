@@ -290,6 +290,7 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
       return;
    }
    gpui::locate_select(ix);
+   gpui::hosted::locate(ix);
    let Some(page_offset) = hook_section(
       image,
       crate::located::get("locate::settings_section", || locate::settings_section(ix)),

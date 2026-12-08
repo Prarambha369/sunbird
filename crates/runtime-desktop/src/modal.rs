@@ -3653,7 +3653,46 @@ impl Tree<'_> {
          PageKind::Icon(IconSpec::Url(url)) => image_div(url, 20, 20),
          PageKind::Image { url, width, height } => image_div(url, *width, *height),
          PageKind::Select { entries, selected } => self.select(node, entries, selected.as_deref()),
+         PageKind::Segmented { entries, selected } => {
+            self.segmented(node, entries, selected.as_deref())
+         },
       }
+   }
+
+   /// What picking entry `at` of `entries` does.
+   fn picks(&self, node: &PageNode, entries: &[SelectEntry]) -> Vec<OnPress> {
+      entries
+         .iter()
+         .map(|entry| {
+            let on_event = Arc::clone(self.on_event);
+            let (key, value) = (node.key, entry.value.clone());
+            Arc::new(move || on_event(PageEvent::Typed(key, value.clone()))) as OnPress
+         })
+         .collect()
+   }
+
+   /// Discord's `SegmentedControl`, in a row so it keeps the width of its
+   /// options rather than its parent's.
+   fn segmented(
+      &self,
+      node: &PageNode,
+      entries: &[SelectEntry],
+      selected: Option<&str>,
+   ) -> Option<RawDiv> {
+      let labels: Vec<&str> = entries.iter().map(|entry| entry.label.as_str()).collect();
+      let picked = entries
+         .iter()
+         .position(|entry| selected == Some(entry.value.as_str()));
+      let action = register_modal_action(ModalAction::Select(self.picks(node, entries)));
+      let mut control = gpui::hosted::segmented(
+         &self.id(node),
+         &labels,
+         picked,
+         &raw const MODAL_SELECT_VTBL,
+         action,
+      )?;
+      let mut row = gpui::h_row(0.0, false)?;
+      gpui::push_any(&mut row, &mut control).then_some(row)
    }
 
    fn select(

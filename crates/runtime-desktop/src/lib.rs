@@ -130,6 +130,7 @@ use phoenix_runtime::{
    MountSlot,
    Notice,
    PageEvent,
+   PageControl,
    PageKind,
    PageNode,
    PageSpec,
@@ -1615,6 +1616,17 @@ impl Platform for Desktop {
       let title = title.unwrap_or("Sunbird").to_owned();
       let picked = modal::ask(title, body, items, Duration::from_secs(600));
       Ok(u32::try_from(picked).ok())
+   }
+
+   fn page_control(&self, control: PageControl) -> Result<(), UiRefusal> {
+      let drawn = match control {
+         PageControl::Segmented => gpui::hosted::has_segmented(),
+      };
+      if drawn && modal::hooked() && gpui::supports_push_any() {
+         Ok(())
+      } else {
+         Err(UiRefusal::NotFoundInThisBuild)
+      }
    }
 
    fn action_added(&self, action: &WasmAction) -> Result<(), UiRefusal> {

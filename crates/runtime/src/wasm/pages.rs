@@ -48,10 +48,19 @@ use crate::{
    },
 };
 
-/// What a node draws: a `component`, or a `select` added after it.
+/// What a node draws: a `component`, or one of the controls added after it.
 pub(crate) enum Made {
    Component(ui::Component),
    Select(ui::Select),
+   Segmented(ui::Select),
+}
+
+impl Made {
+   /// Whether the user picks in it, which only shows once the page draws
+   /// again.
+   const fn picks(&self) -> bool {
+      matches!(self, Self::Select(_) | Self::Segmented(_))
+   }
 }
 
 /// A node as the host keeps it: a page holds its root, and each node holds
@@ -95,7 +104,7 @@ impl NodeData {
    pub(crate) const fn component(&self) -> Option<&ui::Component> {
       match &self.made {
          Made::Component(component) => Some(component),
-         Made::Select(_) => None,
+         Made::Select(_) | Made::Segmented(_) => None,
       }
    }
 }
@@ -156,16 +165,13 @@ fn draw(node: &Arc<Mutex<NodeData>>, keys: &mut BTreeMap<u32, Weak<Mutex<NodeDat
       Made::Component(component) => kind(&data, component),
       Made::Select(select) => {
          PageKind::Select {
-            entries:  select
-               .entries
-               .iter()
-               .map(|entry| {
-                  SelectEntry {
-                     value: entry.value.clone(),
-                     label: entry.label.clone(),
-                  }
-               })
-               .collect(),
+            entries:  entries(select),
+            selected: data.typed.clone().or_else(|| select.selected.clone()),
+         }
+      },
+      Made::Segmented(select) => {
+         PageKind::Segmented {
+            entries:  entries(select),
             selected: data.typed.clone().or_else(|| select.selected.clone()),
          }
       },
@@ -177,6 +183,19 @@ fn draw(node: &Arc<Mutex<NodeData>>, keys: &mut BTreeMap<u32, Weak<Mutex<NodeDat
       kind,
       children: children.iter().map(|child| draw(child, keys)).collect(),
    }
+}
+
+fn entries(select: &ui::Select) -> Vec<SelectEntry> {
+   select
+      .entries
+      .iter()
+      .map(|entry| {
+         SelectEntry {
+            value: entry.value.clone(),
+            label: entry.label.clone(),
+         }
+      })
+      .collect()
 }
 
 fn kind(data: &NodeData, component: &ui::Component) -> PageKind {
@@ -459,7 +478,7 @@ pub fn event(id: u64, event: PageEvent) {
    };
    let mut data = lock(&node);
    let tag = data.tag;
-   let select = matches!(data.made, Made::Select(_));
+   let select = data.made.picks();
    let ui_event = match event {
       PageEvent::Pressed(_) => UiEvent::Press,
       PageEvent::Toggled(_, on) => UiEvent::Toggled(on),
@@ -470,7 +489,7 @@ pub fn event(id: u64, event: PageEvent) {
       PageEvent::Dismissed => UiEvent::Dismissed,
    };
    drop(data);
-   // A select draws from the page's snapshot, so the user's pick only shows
+   // A pick draws from the page's snapshot, so the user's pick only shows
    // once the page draws again. That redraw runs as the plugin's job, which
    // holds its store like the plugin's own redraws, so an older drawing can't
    // land after a newer one.

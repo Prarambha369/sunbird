@@ -50,6 +50,7 @@ use phoenix_sigs::{
 mod catalog;
 mod chrome;
 mod general;
+pub mod hosted;
 mod markup;
 mod page;
 mod plugin_page;

@@ -444,6 +444,19 @@ pub enum PageKind {
       entries:  Vec<SelectEntry>,
       selected: Option<String>,
    },
+   /// Discord's segmented control. Picks report [`PageEvent::Typed`] like a
+   /// select.
+   Segmented {
+      entries:  Vec<SelectEntry>,
+      selected: Option<String>,
+   },
+}
+
+/// A page control only the client's own component draws, which a platform
+/// offers where it has that component.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageControl {
+   Segmented,
 }
 
 /// What the user did on a wasm plugin's page.
@@ -949,6 +962,11 @@ pub trait Platform: Sync {
       _message: Option<&str>,
       _options: &[ChoiceSpec],
    ) -> Result<Option<u32>, UiRefusal> {
+      Err(UiRefusal::NotOnThisPlatform)
+   }
+
+   /// Whether pages can hold `control`, drawn by the client's own component.
+   fn page_control(&self, _control: PageControl) -> Result<(), UiRefusal> {
       Err(UiRefusal::NotOnThisPlatform)
    }
 
