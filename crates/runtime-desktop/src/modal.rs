@@ -973,22 +973,6 @@ fn schedule_next_frame(window: *mut c_void, app: *mut c_void) {
    });
 }
 
-/// A GPUI `ElementId` naming `name` with `key`, in the variant and layout the
-/// modal's scale fade was decoded to build, or `None` before that.
-pub fn named_element_id(name: &'static str, key: u64) -> Option<gpui::ElementIdBuf> {
-   let at = &SCALE_FADE.get()?.layout;
-   let mut id = gpui::ElementIdBuf::zeroed();
-   id.put(at.element_id_tag_off, at.element_id_tag);
-   id.put(at.element_id_key, key);
-   id.put(at.element_id_str, SharedString::from_static(name));
-   Some(id)
-}
-
-/// Whether [`named_element_id`] can build ids.
-pub fn has_element_ids() -> bool {
-   SCALE_FADE.get().is_some()
-}
-
 fn wrap_scale_fade(
    child: RawAnyElement,
    progress: f32,
@@ -3687,9 +3671,14 @@ impl Tree<'_> {
                .iter()
                .position(|entry| selected.as_deref() == Some(entry.value.as_str()));
             let action = register_modal_action(ModalAction::Select(self.picks(node, entries)));
-            let id = named_element_id(gpui::intern_str("sunbird-radio"), self.element_key(node))?;
-            let mut group =
-               gpui::hosted::radio(id, &labels, picked, &raw const MODAL_SELECT_VTBL, action)?;
+            let mut group = gpui::hosted::radio(
+               "sunbird-radio",
+               self.element_key(node),
+               &labels,
+               picked,
+               &raw const MODAL_SELECT_VTBL,
+               action,
+            )?;
             let mut wrap = gpui::raw_div()?;
             gpui::style_div(&mut wrap, |s| s.length(s.at.size[0], W_FULL));
             gpui::push_any(&mut wrap, &mut group).then_some(wrap)

@@ -1622,7 +1622,7 @@ impl Platform for Desktop {
       let drawn = match control {
          PageControl::Segmented => gpui::hosted::has_segmented(),
          PageControl::Progress => gpui::hosted::has_progress(),
-         PageControl::Radio => gpui::hosted::has_radio() && modal::has_element_ids(),
+         PageControl::Radio => gpui::hosted::has_radio(),
          PageControl::Checkbox => gpui::hosted::has_checkbox(),
          PageControl::Badge => gpui::hosted::has_badge(),
       };

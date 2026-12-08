@@ -99,6 +99,7 @@ type RadioOptionNewFn = unsafe extern "C" fn(*mut u8, *mut RawVec, *mut RawVec) 
 type RadioValueFn = unsafe extern "C" fn(*mut Raw, *mut Raw, *mut RawVec) -> *mut Raw;
 
 struct RadioSymbols {
+   id:          radio::IdLayout,
    new:         RadioNewFn,
    option_new:  RadioOptionNewFn,
    value:       RadioValueFn,
@@ -338,6 +339,7 @@ fn locate_radio(ix: &crate::located::LazyIndex<'_>) {
    // with these Rust-ABI signatures.
    let symbols = unsafe {
       RadioSymbols {
+         id:          found.id,
          new:         std::mem::transmute::<usize, RadioNewFn>(found.new),
          option_new:  std::mem::transmute::<usize, RadioOptionNewFn>(found.option_new),
          value:       std::mem::transmute::<usize, RadioValueFn>(found.value),
@@ -368,13 +370,14 @@ fn host_string(text: &str) -> Option<RawVec> {
    Some([text.len(), buf as usize, text.len()])
 }
 
-/// Discord's `RadioGroup` named by `id`, one option per label, showing
+/// Discord's `RadioGroup` named `name` and `key`, one option per label, showing
 /// `chosen`, whose `on_change` calls `vtbl` with `action_id` and the picked
 /// option's index as its value. The index is short enough for the
 /// `SharedString` Discord hands the closure to hold it inline, so dropping
 /// it frees nothing.
 pub fn radio(
-   mut id: ElementIdBuf,
+   name: &'static str,
+   key: u64,
    labels: &[&str],
    chosen: Option<usize>,
    vtbl: *const RcFnVtbl,
@@ -400,6 +403,10 @@ pub fn radio(
    };
    let mut a = Raw::zeroed();
    let mut b = Raw::zeroed();
+   let mut id = ElementIdBuf::zeroed();
+   id.put(group.id.tag_at, group.id.tag);
+   id.put(group.id.key, key);
+   id.put(group.id.name, SharedString::from_static(name));
    // SAFETY: `new` builds into a buffer `locate_radio` checked fits it and
    // moves the id in. Its options `Vec` is still empty, so the options'
    // replaces it without leaking.
