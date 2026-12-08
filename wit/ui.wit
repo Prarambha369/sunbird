@@ -269,6 +269,9 @@ interface ui {
    /// tag gets `dismissed` when the user closes it.
    open-page: func(title: string, root: borrow<node>) -> result<mounted, ui-error>;
    /// Draws in the place named `where`, like `message-content`, which the SDK's `Decoration` names.
+   /// At `message-content-markup`, a piece's text is Discord markup (mentions, emojis, timestamps
+   /// and markdown) drawn like a message in the message's server and channel, and phones show it
+   /// as plain text.
    decorate: func(tag: u32, where: string, priority: s32) -> result<decorator, ui-error>;
    add-message-action: func(tag: u32, action: message-action) -> result<action, ui-error>;
    /// A row in the context menu on a person, a channel or a server. Desktop only.

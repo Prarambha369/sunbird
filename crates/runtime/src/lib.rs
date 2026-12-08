@@ -53,6 +53,7 @@ pub mod installer;
 pub mod js;
 pub mod local;
 pub mod located;
+pub mod markup;
 pub mod native;
 pub mod permissions;
 mod platform;

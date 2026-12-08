@@ -223,6 +223,9 @@ pub enum Decoration {
    ServerTooltip,
    /// A titled section on phone profiles, by user id.
    ProfileSection,
+   /// Under a message's content like [`Self::MessageContent`], its text
+   /// taken as Discord markup in the message's server and channel.
+   MessageContentMarkup,
 }
 
 /// An icon a decoration draws, filled with `color` (32-bit ARGB). Phones show

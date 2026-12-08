@@ -187,10 +187,13 @@ fn web_image(ctx: &Ctx<'_>, plugin: &str, uri: &str) -> bool {
    web && phoenix_runtime::js::image_allowed(ctx, plugin, uri)
 }
 
+/// What a render returned. Under message `message`, an object with `markup:
+/// true` has its text drawn as Discord markup.
 fn parse_rendered(
    value: &Value<'_>,
    priority: i32,
    may_load: MayLoad<'_>,
+   message: Option<u64>,
 ) -> Option<RenderedAccessory> {
    if value.is_null() || value.is_undefined() || value.as_bool() == Some(false) {
       return None;
@@ -208,6 +211,7 @@ fn parse_rendered(
          icons: Vec::new(),
          side: Side::Start,
          header: false,
+         markup: None,
       });
    }
    if let Some(obj) = value.as_object() {
@@ -230,6 +234,9 @@ fn parse_rendered(
       if text.is_empty() && tint.is_none() && icons.is_empty() {
          return None;
       }
+      let markup = message
+         .filter(|_| obj.get::<_, Option<bool>>("markup").ok().flatten() == Some(true))
+         .and_then(|message| crate::markup::prepare(&text, message));
       return Some(RenderedAccessory {
          priority,
          text,
@@ -238,6 +245,7 @@ fn parse_rendered(
          icons,
          side: Side::Start,
          header: false,
+         markup,
       });
    }
    None
@@ -347,7 +355,7 @@ fn evaluate_accessories_in_ctx<'js>(
                if let Ok(on_resolve) =
                   Function::new(ctx.clone(), move |ctx: Ctx<'js>, resolved: Value<'js>| {
                      if accessories::is_current(mid, revision)
-                        && let Some(item) = parse_rendered(&resolved, prio, NO_IMAGES)
+                        && let Some(item) = parse_rendered(&resolved, prio, NO_IMAGES, Some(mid))
                      {
                         accessories::add_resolved(mid, item, revision, || {
                            evaluate_sync_only(&ctx, mid)
@@ -360,7 +368,9 @@ fn evaluate_accessories_in_ctx<'js>(
             }
          },
          Ok(val) => {
-            if let Some(rendered) = parse_rendered(&val, acc.priority, NO_IMAGES) {
+            if let Some(rendered) =
+               parse_rendered(&val, acc.priority, NO_IMAGES, Some(message_id))
+            {
                out.push(rendered);
             }
          },
@@ -391,7 +401,7 @@ fn evaluate_sync_only<'js>(ctx: &Ctx<'js>, message_id: u64) -> Vec<RenderedAcces
    for acc in snapshot {
       if let Ok(val) = acc.render.call::<_, Value<'_>>((arg.clone(),)).catch(ctx)
          && !val.is_promise()
-         && let Some(rendered) = parse_rendered(&val, acc.priority, NO_IMAGES)
+         && let Some(rendered) = parse_rendered(&val, acc.priority, NO_IMAGES, Some(message_id))
          && !out.contains(&rendered)
       {
          out.push(rendered);
@@ -447,7 +457,7 @@ fn evaluate_decorations_in_ctx<'js>(
             // Member and message header rows draw only the SVG.
             let web: MayLoad<'_> = &|uri| web_image(ctx, &decoration.plugin, uri);
             let may_load = if place == Place::Channels { web } else { NO_IMAGES };
-            out.extend(parse_rendered(&val, decoration.priority, may_load).map(|rendered| {
+            out.extend(parse_rendered(&val, decoration.priority, may_load, None).map(|rendered| {
                RenderedAccessory {
                   side: decoration.side,
                   ..rendered
@@ -491,7 +501,7 @@ fn evaluate_server_tooltips_in_ctx(ctx: &Ctx<'_>, guild_id: u64) -> Vec<Vec<crat
       let may_load = &|uri: &str| web_image(ctx, &tooltip.plugin, uri);
       let pieces = val.as_array().map_or_else(
          || {
-            parse_rendered(&val, tooltip.priority, may_load)
+            parse_rendered(&val, tooltip.priority, may_load, None)
                .map(|item| item.piece())
                .into_iter()
                .collect::<Vec<_>>()
@@ -500,7 +510,7 @@ fn evaluate_server_tooltips_in_ctx(ctx: &Ctx<'_>, guild_id: u64) -> Vec<Vec<crat
             list
                .iter::<Value<'_>>()
                .filter_map(Result::ok)
-               .filter_map(|item| parse_rendered(&item, tooltip.priority, may_load))
+               .filter_map(|item| parse_rendered(&item, tooltip.priority, may_load, None))
                .map(|item| item.piece())
                .collect::<Vec<_>>()
          },
@@ -1970,7 +1980,7 @@ fn view_spec(patch: &Object<'_>) -> crate::views::Spec {
       patch
          .get::<_, Value<'_>>(key)
          .ok()
-         .and_then(|value| parse_rendered(&value, 0, NO_IMAGES))
+         .and_then(|value| parse_rendered(&value, 0, NO_IMAGES, None))
          .map_or_default(|rendered| vec![rendered.piece()])
    };
    crate::views::Spec {

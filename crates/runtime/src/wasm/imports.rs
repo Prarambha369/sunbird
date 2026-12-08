@@ -154,54 +154,6 @@ fn remember(links: &Links) {
    }
 }
 
-#[cfg(unix)]
-fn local_offset(at: u64) -> Option<i32> {
-   let secs = libc::time_t::try_from(at / 1000).ok()?;
-   // SAFETY: `tm` is plain integers and a pointer, all zero being valid.
-   let mut tm = unsafe { std::mem::zeroed::<libc::tm>() };
-   // SAFETY: both pointers are to live locals for the call.
-   if unsafe { libc::localtime_r(&raw const secs, &raw mut tm) }.is_null() {
-      return None;
-   }
-   #[allow(clippy::useless_conversion, reason = "`c_long` is 32 bits on armv7 and 64 elsewhere")]
-   i32::try_from(tm.tm_gmtoff).ok()
-}
-
-#[cfg(windows)]
-fn local_offset(at: u64) -> Option<i32> {
-   /// `SYSTEMTIME`, eight `WORD`s.
-   type SystemTime = [u16; 8];
-
-   #[link(name = "kernel32")]
-   unsafe extern "system" {
-      fn FileTimeToSystemTime(file: *const u64, system: *mut SystemTime) -> i32;
-      fn SystemTimeToTzSpecificLocalTime(
-         zone: *const std::ffi::c_void,
-         utc: *const SystemTime,
-         local: *mut SystemTime,
-      ) -> i32;
-      fn SystemTimeToFileTime(system: *const SystemTime, file: *mut u64) -> i32;
-   }
-
-   /// 100 ns ticks from 1601, where `FILETIME` counts from, to 1970.
-   const EPOCH_TICKS: u64 = 116_444_736_000_000_000;
-
-   let utc_ticks = at.checked_mul(10_000)?.checked_add(EPOCH_TICKS)?;
-   let (mut utc, mut local, mut local_ticks) = ([0; 8], [0; 8], 0);
-   // SAFETY: every pointer is to a live local of the type the call takes, and
-   // a null zone is the current one with its daylight rules for that year.
-   let converted = unsafe {
-      FileTimeToSystemTime(&raw const utc_ticks, &raw mut utc) != 0
-         && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &raw const utc, &raw mut local) != 0
-         && SystemTimeToFileTime(&raw const local, &raw mut local_ticks) != 0
-   };
-   if !converted {
-      return None;
-   }
-   let delta = i64::try_from(local_ticks).ok()? - i64::try_from(utc_ticks).ok()?;
-   i32::try_from(delta / 10_000_000).ok()
-}
-
 fn snowflake(json: Option<&Json>) -> Option<u64> {
    json?.as_str()?.parse().ok()
 }
@@ -240,7 +192,7 @@ impl host::Host for Guest {
    }
 
    fn local_offset(&mut self, at: u64) -> Option<i32> {
-      local_offset(at)
+      crate::markup::utc_offset(at)
    }
 
    fn defer(&mut self, tag: u32, id: u64) {

@@ -111,6 +111,7 @@ impl Place {
          Decoration::AuthorName => Some(Self::Headers),
          Decoration::ChannelStart | Decoration::ChannelEnd => Some(Self::Channels),
          Decoration::MessageContent
+         | Decoration::MessageContentMarkup
          | Decoration::MessageHeader
          | Decoration::ServerTooltip
          | Decoration::ProfileSection => None,

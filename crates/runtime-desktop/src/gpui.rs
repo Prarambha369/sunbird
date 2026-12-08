@@ -37,6 +37,7 @@ use phoenix_sigs::{
       gpui_layout::{
          GpuiLayout,
          StyleOffsets,
+         TextLine,
       },
       select,
       svg::{
@@ -49,6 +50,7 @@ use phoenix_sigs::{
 mod catalog;
 mod chrome;
 mod general;
+mod markup;
 mod page;
 mod plugin_page;
 mod plugins;
@@ -1013,6 +1015,16 @@ impl Style {
       }
    }
 
+   /// `Some(UnderlineStyle)` or `Some(StrikethroughStyle)`, `thickness` pixels
+   /// thick in the text's own color.
+   pub fn text_line(&self, line: TextLine, thickness: f32) {
+      self.put(line.at + line.color, [0u32; 5]);
+      self.put(line.at + line.thickness, thickness);
+      if let Some(wavy) = line.wavy {
+         self.put(line.at + wavy, 0u8);
+      }
+   }
+
    pub fn shared_string(&self, field: usize, value: SharedString) {
       self.put(field, value);
    }
@@ -1816,12 +1828,20 @@ pub fn supports_accessories() -> bool {
       .is_some_and(|s| s.div_push_any.is_some() && s.str_into_any.is_some())
 }
 
+/// One accessory line under a message: plain `text`, or its `markup`.
+pub struct Line {
+   pub text:   String,
+   pub color:  Option<u32>,
+   pub markup: Option<Arc<crate::markup::Prepared>>,
+}
+
 /// Wraps a rendered message row `RawAnyElement` in place with native GPUI
 /// accessory lines underneath and an optional tinted left accent bar.
 pub fn wrap_with_accessories(
    sret: *mut RawAnyElement,
    header: &[Piece],
-   lines: &[(String, Option<u32>)],
+   message: u64,
+   lines: &[Line],
    tint: Option<u32>,
 ) -> bool {
    let muted = crate::mana_theme::color_to_hsla(
@@ -1873,7 +1893,16 @@ pub fn wrap_with_accessories(
       if !header.is_empty() {
          acc_box = b.push_div(acc_box, inline_row(&b, header, 12.0));
       }
-      for (text, color) in lines {
+      for Line {
+         text,
+         color,
+         markup,
+      } in lines
+      {
+         if let Some(markup) = markup {
+            acc_box = b.push_div(acc_box, markup::draw(&b, markup, message, *color));
+            continue;
+         }
          let hsla = color.map_or(muted, argb_to_hsla);
          for subline in text.lines() {
             if subline.is_empty() {

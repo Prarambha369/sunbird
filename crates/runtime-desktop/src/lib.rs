@@ -55,6 +55,7 @@ mod located;
 mod looks;
 pub mod mana_theme;
 mod managed;
+mod markup;
 mod members;
 mod message;
 #[cfg(x86_desktop)]
@@ -1633,7 +1634,9 @@ impl Platform for Desktop {
 /// Forgets what was drawn at `decoration` for `id`, or for every item.
 fn redecorate(decoration: Decoration, id: Option<u64>) {
    match decoration {
-      Decoration::MessageContent | Decoration::MessageHeader => accessories::redecorate(id),
+      Decoration::MessageContent
+      | Decoration::MessageHeader
+      | Decoration::MessageContentMarkup => accessories::redecorate(id),
       Decoration::ServerTooltip => server_tooltip::redecorate(id),
       Decoration::ProfileSection => {},
       Decoration::MemberName

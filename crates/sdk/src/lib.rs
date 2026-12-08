@@ -196,6 +196,11 @@ names! {
    Decoration {
       /// A line under a message's content. The id is the message's.
       MessageContent = "message-content",
+      /// A line under a message's content, its text taken as Discord markup (mentions,
+      /// emojis, timestamps and markdown) in the message's server and channel. Desktop draws it
+      /// like a message, and phones as plain text with names. Hosts from before it refuse it as
+      /// `not-found-in-this-build`.
+      MessageContentMarkup = "message-content-markup",
       /// After a message's timestamp, on phones. Desktop draws it under the content.
       MessageHeader = "message-header",
       /// After a name in the member and DM lists. The id is the user's.

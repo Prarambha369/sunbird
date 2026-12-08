@@ -7,6 +7,7 @@ use std::{
    ffi::c_void,
    ptr,
    sync::{
+      Arc,
       LazyLock,
       OnceLock,
       RwLock,
@@ -110,6 +111,9 @@ pub struct RenderedAccessory {
    /// From a `message-header` decorator: drawn after the author's name where
    /// the message has a header, under its content where it has none.
    pub header:   bool,
+   /// `text` as Discord markup with the names it shows, drawn in its place
+   /// under a message.
+   pub markup:   Option<Arc<crate::markup::Prepared>>,
 }
 
 /// Where a channel decoration draws in its row.
@@ -136,6 +140,7 @@ impl RenderedAccessory {
          icons: rendered.icons().take(8).filter_map(icon_of).collect(),
          side,
          header: false,
+         markup: None,
       }
    }
 
@@ -233,6 +238,7 @@ pub fn active() -> bool {
 fn wasm_active() -> bool {
    phoenix_runtime::wasm_decorates(Decoration::MessageContent)
       || phoenix_runtime::wasm_decorates(Decoration::MessageHeader)
+      || phoenix_runtime::wasm_decorates(Decoration::MessageContentMarkup)
 }
 
 /// Forgets what was drawn for `message_id`, or for every message, so wasm
@@ -415,6 +421,16 @@ fn ensure_worker() -> &'static mpsc::Sender<u64> {
                         },
                      ));
                   }
+                  items.extend(
+                     phoenix_runtime::wasm_decorate(Decoration::MessageContentMarkup, mid)
+                        .into_iter()
+                        .map(|rendered| {
+                           RenderedAccessory {
+                              markup: crate::markup::prepare(&rendered.text(), mid),
+                              ..RenderedAccessory::from_wasm(&rendered, Side::Start)
+                           }
+                        }),
+                  );
                   any_visible |= complete(mid, items, revision);
                }
                if any_visible {
@@ -839,14 +855,22 @@ fn decorate(sret: *mut RawAnyElement, message_id: u64, render: RenderContext) {
    let lines = rest
       .into_iter()
       .filter(|item| !item.text.is_empty())
-      .map(|item| (item.text, item.color))
+      .map(|item| {
+         gpui::Line {
+            text:   item.text,
+            color:  item.color,
+            markup: item.markup,
+         }
+      })
       .collect::<Vec<_>>();
    if lines.is_empty() && header.is_empty() && tint.is_none() {
       return;
    }
 
    let _ = std::panic::catch_unwind(|| {
-      gpui::wrap_with_accessories(sret, &header, &lines, tint);
+      gpui::with_app(render.app, || {
+         gpui::wrap_with_accessories(sret, &header, message_id, &lines, tint);
+      });
    });
 }
 
