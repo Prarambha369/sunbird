@@ -31,16 +31,26 @@ def create-tag [name: string, rev: string] {
    send post git/refs {ref: $"refs/tags/($name)", sha: $rev} | ignore
 }
 
-# Replaces the release's asset of the same name.
+# Replaces the release's asset of the same name only once the new one is up, so a failed upload
+# leaves the channel serving the old one. GitHub refuses chunked uploads, and nu sends a length
+# only for a body passed as an argument.
 def upload [release: record, file: path] {
    let name = $file | path basename
-   for asset in ($release.assets | where name == $name) {
-      http delete --headers (headers) $"($REPO)/releases/assets/($asset.id)" | ignore
+   let staged = $"($name).new"
+   let delete = {|names|
+      for asset in ($release.assets | where name in $names) {
+         http delete --headers (headers) $"($REPO)/releases/assets/($asset.id)" | ignore
+      }
    }
+   do $delete [$staged]
+
    let url = $release.upload_url | str replace --regex '\{.*\}$' ''
-   open --raw $file
-   | http post --content-type application/octet-stream --headers (headers) $"($url)?name=($name)"
-   | ignore
+   let uploaded = (
+      http post --content-type application/octet-stream --headers (headers)
+         $"($url)?name=($staged)" (open --raw $file | into binary)
+   )
+   do $delete [$name]
+   send patch $"releases/assets/($uploaded.id)" {name: $name} | ignore
 }
 
 # deploy-site.yml publishes both channels from their releases.
