@@ -43,17 +43,19 @@ let
   craneNightly = (crane.mkLib pkgs).overrideToolchain nightlyToolchain;
   craneStable = (crane.mkLib pkgs).overrideToolchain stableToolchain;
 
-  cargoVendorDir = craneNightly.vendorCargoDeps {
-    inherit src;
-    overrideVendorGitCheckout =
-      _: drv:
-      drv.overrideAttrs {
-        postPatch = ''
-          substituteInPlace rust/sunhook-sys/build.rs \
-            --replace-fail '"../../shadowhook/src/main/cpp"' '"${sunhook}/shadowhook/src/main/cpp"'
-        '';
-      };
-  };
+  vendor =
+    craneLib:
+    craneLib.vendorCargoDeps {
+      inherit src;
+      overrideVendorGitCheckout =
+        _: drv:
+        drv.overrideAttrs {
+          postPatch = ''
+            substituteInPlace rust/sunhook-sys/build.rs \
+              --replace-fail '"../../shadowhook/src/main/cpp"' '"${sunhook}/shadowhook/src/main/cpp"'
+          '';
+        };
+    };
 
   # bindgen asks `clang` for its include paths, and Nix's wrapped clang answers with the host's
   # glibc, so cross builds point it at an unwrapped clang.
@@ -100,10 +102,12 @@ in
     craneNightly
     craneStable
     crossBindgen
+    vendor
     ;
 
   common = {
-    inherit src version cargoVendorDir;
+    inherit src version;
+    cargoVendorDir = vendor craneNightly;
     pname = "sunbird";
     strictDeps = true;
     CARGO_PROFILE = "dev";

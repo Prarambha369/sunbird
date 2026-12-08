@@ -120,7 +120,9 @@ let
     in
     release craneLib
       {
-        inherit (cargo.common) src version cargoVendorDir;
+        inherit (cargo.common) src version;
+        # An arm64 agent cannot build an x86-64 vendor tree that a new Cargo.lock left uncached.
+        cargoVendorDir = cargo.vendor craneLib;
         pname = "sunbird-linux-${arch}";
         strictDeps = true;
         # sunhook-sys compiles with `clang` by name, and zig links.
