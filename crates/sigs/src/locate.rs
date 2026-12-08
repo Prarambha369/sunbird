@@ -684,6 +684,12 @@ pub const LOCATORS: &[Locator] = &[
    },
    #[cfg(desktop_locators)]
    Locator {
+      name:     "text badge",
+      families: DESKTOP,
+      run:      |ix| hosted::badge::text_badge(ix).map(|found| format!("{found:x?}")),
+   },
+   #[cfg(desktop_locators)]
+   Locator {
       name:     "mana select",
       families: DESKTOP,
       run:      |ix| select::select(ix).map(|found| format!("{found:x?}")),
