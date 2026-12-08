@@ -2206,6 +2206,18 @@ impl ui::HostNode for Guest {
       self.update_made(&node, Made::Segmented(select))
    }
 
+   fn create_radio(
+      &mut self,
+      tag: u32,
+      select: ui::Select,
+   ) -> Result<Resource<Node>, ui::UiError> {
+      self.create_control(tag, PageControl::Radio, Made::Radio(select))
+   }
+
+   fn update_radio(&mut self, node: Resource<Node>, select: ui::Select) -> Result<(), ui::UiError> {
+      self.update_made(&node, Made::Radio(select))
+   }
+
    fn create_progress(
       &mut self,
       tag: u32,

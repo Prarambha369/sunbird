@@ -54,13 +54,14 @@ pub(crate) enum Made {
    Select(ui::Select),
    Segmented(ui::Select),
    Progress(ui::Progress),
+   Radio(ui::Select),
 }
 
 impl Made {
    /// Whether the user picks in it, which only shows once the page draws
    /// again.
    const fn picks(&self) -> bool {
-      matches!(self, Self::Select(_) | Self::Segmented(_))
+      matches!(self, Self::Select(_) | Self::Segmented(_) | Self::Radio(_))
    }
 }
 
@@ -172,6 +173,12 @@ fn draw(node: &Arc<Mutex<NodeData>>, keys: &mut BTreeMap<u32, Weak<Mutex<NodeDat
       },
       Made::Segmented(select) => {
          PageKind::Segmented {
+            entries:  entries(select),
+            selected: data.typed.clone().or_else(|| select.selected.clone()),
+         }
+      },
+      Made::Radio(select) => {
+         PageKind::Radio {
             entries:  entries(select),
             selected: data.typed.clone().or_else(|| select.selected.clone()),
          }

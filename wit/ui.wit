@@ -147,6 +147,12 @@ interface ui {
       create-progress: static func(tag: u32, progress: progress) -> result<node, ui-error>;
       /// `wrong-kind` on a node not made with `create-progress`.
       update-progress: func(progress: progress) -> result<_, ui-error>;
+      /// Discord's radio group, one row per entry. A pick sends `input` with its value. Phones draw
+      /// the entries as settings rows with a check on the pick. Refused like `create-segmented`
+      /// on desktop builds without it.
+      create-radio: static func(tag: u32, select: select) -> result<node, ui-error>;
+      /// `wrong-kind` on a node not made with `create-radio`.
+      update-radio: func(select: select) -> result<_, ui-error>;
    }
 
    /// 0xAARRGGBB.

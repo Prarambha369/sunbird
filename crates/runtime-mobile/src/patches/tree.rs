@@ -351,7 +351,7 @@ pub fn draft(page: u32, node: &PageNode) -> Draft {
             Vec::new(),
          )
       },
-      PageKind::Select { entries, selected } => {
+      PageKind::Select { entries, selected } | PageKind::Radio { entries, selected } => {
          select(page, node.key, entries, selected.as_deref())
       },
       // Phones offer none: the runtime refuses it before a page can hold one.
@@ -370,37 +370,50 @@ fn template(node: &phoenix_ui_mobile::Node) -> Draft {
 }
 
 /// The entries as rows of Phoenix's settings with a check on the pick, the
-/// way plugin settings draw a select.
+/// way plugin select settings draw a select.
 fn select(page: u32, key: u32, entries: &[SelectEntry], selected: Option<&str>) -> Draft {
-   let layouts = templates();
-   let mut group = template(&layouts.group);
-   for (at, entry) in entries.iter().enumerate() {
-      if at > 0 {
-         group.kids.push(template(&layouts.divider));
-      }
+   group(entries.iter().map(|entry| {
       let on = selected == Some(entry.value.as_str());
-      // `root > row > [icon, label, chevron wrap > chevron]`
-      let mut row = template(&layouts.button_row);
-      row.props.retain(|(prop, _)| !is_radius(*prop));
-      if let Some(inner) = row.kids.first_mut()
-         && inner.kids.len() == 3
-      {
-         inner.kids.remove(0);
-         inner.kids[0].set(Prop::TEXT, Some(str(&entry.label)));
-         match inner.kids[1].kids.first_mut() {
-            Some(check) if on => check.set(Prop::URI, Some(str(ICON_CHECK))),
-            _ => inner.kids.truncate(1),
-         }
-      }
-      row.set(Prop::ACCESSIBILITY_ID, None);
-      row.set(Prop::ACCESSIBILITY_CHECKED, Some(Value::Bool(on)));
-      group.kids.push(pressable(row, &entry.label, Handler::TreePick {
+      check_row(&entry.label, on, Handler::TreePick {
          page,
          key,
          value: entry.value.clone(),
-      }));
+      })
+   }))
+}
+
+/// `rows` in one of Phoenix's settings groups, a divider between each two.
+fn group(rows: impl Iterator<Item = Draft>) -> Draft {
+   let layouts = templates();
+   let mut group = template(&layouts.group);
+   for (at, row) in rows.enumerate() {
+      if at > 0 {
+         group.kids.push(template(&layouts.divider));
+      }
+      group.kids.push(row);
    }
    group
+}
+
+/// A row of Phoenix's settings showing `label`, with a check when `on`, as
+/// its selects and multi-selects draw an option.
+fn check_row(label: &str, on: bool, press: Handler) -> Draft {
+   // `root > row > [icon, label, chevron wrap > chevron]`
+   let mut row = template(&templates().button_row);
+   row.props.retain(|(prop, _)| !is_radius(*prop));
+   if let Some(inner) = row.kids.first_mut()
+      && inner.kids.len() == 3
+   {
+      inner.kids.remove(0);
+      inner.kids[0].set(Prop::TEXT, Some(str(label)));
+      match inner.kids[1].kids.first_mut() {
+         Some(check) if on => check.set(Prop::URI, Some(str(ICON_CHECK))),
+         _ => inner.kids.truncate(1),
+      }
+   }
+   row.set(Prop::ACCESSIBILITY_ID, None);
+   row.set(Prop::ACCESSIBILITY_CHECKED, Some(Value::Bool(on)));
+   pressable(row, label, press)
 }
 
 fn styled(text: &str, style: TextStyle, color: Option<u32>) -> Draft {

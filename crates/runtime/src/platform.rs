@@ -455,6 +455,11 @@ pub enum PageKind {
       value: f32,
       label: String,
    },
+   /// A radio group. Picks report [`PageEvent::Typed`] like a select.
+   Radio {
+      entries:  Vec<SelectEntry>,
+      selected: Option<String>,
+   },
 }
 
 /// A page control only the client's own component draws, which a platform
@@ -463,6 +468,7 @@ pub enum PageKind {
 pub enum PageControl {
    Segmented,
    Progress,
+   Radio,
 }
 
 /// What the user did on a wasm plugin's page.

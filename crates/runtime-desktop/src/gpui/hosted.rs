@@ -15,6 +15,10 @@ use phoenix_sigs::{
          self,
          Progress,
       },
+      radio::{
+         self,
+         Radio,
+      },
       segmented::{
          self,
          Segmented,
@@ -23,6 +27,7 @@ use phoenix_sigs::{
 };
 
 use super::{
+   ElementIdBuf,
    RawAnyElement,
    RcFnVtbl,
    SYMBOLS,
@@ -78,10 +83,30 @@ static PROGRESS: OnceLock<ProgressSymbols> = OnceLock::new();
 /// native survey and Send Feedback).
 const DIALOG_BAR: u8 = 1;
 
+/// `RadioGroup::new(sret, &ElementId)`, moving the id in.
+type RadioNewFn = unsafe extern "C" fn(*mut Raw, *mut ElementIdBuf) -> *mut Raw;
+/// `RadioOption::new(sret, &String value, &String label)`, moving both in.
+type RadioOptionNewFn = unsafe extern "C" fn(*mut u8, *mut RawVec, *mut RawVec) -> *mut u8;
+/// `RadioGroup::value(sret, self, &Option<String>)`.
+type RadioValueFn = unsafe extern "C" fn(*mut Raw, *mut Raw, *mut RawVec) -> *mut Raw;
+
+struct RadioSymbols {
+   new:         RadioNewFn,
+   option_new:  RadioOptionNewFn,
+   value:       RadioValueFn,
+   into_any:    IntoAnyFn,
+   options:     usize,
+   option_size: usize,
+   on_change:   usize,
+}
+
+static RADIO: OnceLock<RadioSymbols> = OnceLock::new();
+
 /// Resolves the hosted components, after [`super::locate`].
 pub fn locate(ix: &crate::located::LazyIndex<'_>) {
    locate_segmented(ix);
    locate_progress(ix);
+   locate_radio(ix);
 }
 
 /// `found`, or why there is none, logged under `what`.
@@ -133,6 +158,119 @@ fn locate_progress(ix: &crate::located::LazyIndex<'_>) {
    };
    let _ = PROGRESS.set(symbols);
    log::info!("desktop gpui: resolved ProgressBar builders {found:x?}");
+}
+
+fn locate_radio(ix: &crate::located::LazyIndex<'_>) {
+   let located = crate::located::get("hosted::radio", || radio::radio(ix)).and_then(|found| {
+      found
+         .map(|r| {
+            Ok(Radio {
+               new: sret_wrap(r.new)?,
+               option_new: sret_wrap(r.option_new)?,
+               value: sret_wrap(r.value)?,
+               into_any: sret_wrap(r.into_any)?,
+               ..r
+            })
+         })
+         .transpose()
+   });
+   let Some(found) = usable("RadioGroup", located, |found| found.size) else {
+      return;
+   };
+   if found.id_size > size_of::<ElementIdBuf>() {
+      log::warn!("desktop gpui: RadioGroup takes a {:#x}-byte ElementId", found.id_size);
+      return;
+   }
+   // SAFETY: decoded from the report form's radio question, which calls them
+   // with these Rust-ABI signatures.
+   let symbols = unsafe {
+      RadioSymbols {
+         new:         std::mem::transmute::<usize, RadioNewFn>(found.new),
+         option_new:  std::mem::transmute::<usize, RadioOptionNewFn>(found.option_new),
+         value:       std::mem::transmute::<usize, RadioValueFn>(found.value),
+         into_any:    std::mem::transmute::<usize, IntoAnyFn>(found.into_any),
+         options:     found.options,
+         option_size: found.option_size,
+         on_change:   found.on_change,
+      }
+   };
+   let _ = RADIO.set(symbols);
+   log::info!("desktop gpui: resolved RadioGroup builders {found:x?}");
+}
+
+/// Whether this build has a `RadioGroup` to build.
+pub fn has_radio() -> bool {
+   RADIO.get().is_some()
+}
+
+/// `text` as a `String` on Discord's heap, which a builder moving it in
+/// frees.
+fn host_string(text: &str) -> Option<RawVec> {
+   if text.is_empty() {
+      return Some([0, 1, 0]);
+   }
+   let buf = host_alloc(text.len(), 1)?;
+   // SAFETY: `buf` holds `text.len()` bytes from Discord's allocator.
+   unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), buf, text.len()) };
+   Some([text.len(), buf as usize, text.len()])
+}
+
+/// Discord's `RadioGroup` named by `id`, one option per label, showing
+/// `chosen`, whose `on_change` calls `vtbl` with `action_id` and the picked
+/// option's index as its value. The index is short enough for the
+/// `SharedString` Discord hands the closure to hold it inline, so dropping
+/// it frees nothing.
+pub fn radio(
+   mut id: ElementIdBuf,
+   labels: &[&str],
+   chosen: Option<usize>,
+   vtbl: *const RcFnVtbl,
+   action_id: u64,
+) -> Option<RawAnyElement> {
+   let group = RADIO.get()?;
+   let sym = SYMBOLS.get()?;
+   let rc_ptr = alloc_rc_u64(action_id)?;
+   let options: RawVec = if labels.is_empty() {
+      [0, 8, 0]
+   } else {
+      let buf = host_alloc(labels.len() * group.option_size, 8)?;
+      for (at, label) in labels.iter().enumerate() {
+         let mut value = host_string(&at.to_string())?;
+         let mut label = host_string(label)?;
+         // SAFETY: each option goes in its own `option_size` bytes of `buf`,
+         // and moves in the two `String`s from Discord's allocator.
+         unsafe {
+            (group.option_new)(buf.add(at * group.option_size), &raw mut value, &raw mut label);
+         }
+      }
+      [labels.len(), buf as usize, labels.len()]
+   };
+   let mut a = Raw::zeroed();
+   let mut b = Raw::zeroed();
+   // SAFETY: `new` builds into a buffer `locate_radio` checked fits it and
+   // moves the id in. Its options `Vec` is still empty, so the options'
+   // replaces it without leaking.
+   let control = unsafe {
+      (group.new)(&raw mut a, &raw mut id);
+      a.put(group.options, options);
+      match chosen {
+         Some(at) => {
+            let mut value = host_string(&at.to_string())?;
+            (group.value)(&raw mut b, &raw mut a, &raw mut value);
+            &mut b
+         },
+         None => &mut a,
+      }
+   };
+   // The default `on_change` is `None`, which owns nothing.
+   control.put(group.on_change, rc_ptr);
+   control.put(group.on_change + 8, vtbl);
+   let mut out = MaybeUninit::<RawAnyElement>::uninit();
+   // SAFETY: moves the group into a 32-byte `AnyElement`.
+   unsafe {
+      (group.into_any)(out.as_mut_ptr(), control, sym.caller_loc);
+      Some(out.assume_init())
+   }
 }
 
 /// Whether this build has a `ProgressBar` to build.
