@@ -564,6 +564,29 @@ pub const LOCATORS: &[Locator] = &[
          Ok(format!("{found:x?}"))
       },
    },
+   #[cfg(desktop_locators)]
+   Locator {
+      name:     "gpui text styles",
+      families: DESKTOP,
+      run:      |ix| {
+         let style = gpui_layout::gpui_layouts(ix, &gpui::gpui(ix)?)?.style;
+         match (
+            style.font_weight,
+            style.font_style,
+            style.underline,
+            style.strikethrough,
+         ) {
+            (Some(weight), Some(italic), Some(underline), Some(strike)) => {
+               Ok(format!(
+                  "family +{:#x}, weight +{weight:#x}, style +{italic:#x}, underline \
+                   {underline:x?}, strikethrough {strike:x?}",
+                  style.font_family
+               ))
+            },
+            missing => Err(format!("text styles missing from {missing:x?}")),
+         }
+      },
+   },
    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
    Locator {
       name:     "composer buttons",
