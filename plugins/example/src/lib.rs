@@ -109,6 +109,7 @@ enum Hook {
    Send,
    Dialog,
    Color,
+   Range,
    Cancel,
    Done,
 }
@@ -138,6 +139,23 @@ thread_local! {
 }
 
 const COLORS: [(&str, &str); 3] = [("blurple", "Blurple"), ("green", "Green"), ("red", "Red")];
+const RANGES: [(&str, &str); 3] = [("day", "Day"), ("week", "Week"), ("month", "Month")];
+
+/// `entries` as a pick list, `selected` picked.
+fn pick(entries: &[(&str, &str)], selected: &str) -> Select {
+   Select {
+      entries:  entries
+         .iter()
+         .map(|&(value, label)| {
+            SelectEntry {
+               value: value.to_owned(),
+               label: label.to_owned(),
+            }
+         })
+         .collect(),
+      selected: Some(selected.to_owned()),
+   }
+}
 
 fn line(value: String, style: TextStyle) -> Component {
    Component::Text(Text {
@@ -172,21 +190,17 @@ fn open_demo() -> Result<Demo, UiError> {
       )?,
       None,
    );
-   let select = Node::create_select(Hook::Color.into(), &Select {
-      entries:  COLORS
-         .iter()
-         .map(|&(value, label)| {
-            SelectEntry {
-               value: value.to_owned(),
-               label: label.to_owned(),
-            }
-         })
-         .collect(),
-      selected: Some(COLORS[0].0.to_owned()),
-   })?;
+   let select = Node::create_select(Hook::Color.into(), &pick(&COLORS, COLORS[0].0))?;
    root.insert(&select, None);
    let picked = Node::create(Hook::Dialog.into(), &picked(COLORS[0].0))?;
    root.insert(&picked, None);
+
+   // Discord's own controls, which a build without them refuses.
+   let label = |text: &str| Node::create(Hook::Dialog.into(), &line(text.to_owned(), TextStyle::Label));
+   if let Ok(range) = Node::create_segmented(Hook::Range.into(), &pick(&RANGES, "week")) {
+      root.insert(&label("Range")?, None);
+      root.insert(&range, None);
+   }
 
    let footer = Node::create(Hook::Dialog.into(), &Component::Row(stack(Space::Sm)))?;
    for (tag, label, style) in [
