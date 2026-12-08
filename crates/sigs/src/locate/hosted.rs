@@ -5,6 +5,7 @@
 //! component through. `into_any_element` is `#[track_caller]`, so its call
 //! loads a `Location`.
 
+pub mod progress;
 pub mod segmented;
 
 use crate::{
