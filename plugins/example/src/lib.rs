@@ -38,8 +38,10 @@ use sunbird::plugin::{
    ui::{
       Action,
       Align,
+      Badge,
       Button,
       ButtonStyle,
+      Checkbox,
       Choice,
       Component,
       Decorator,
@@ -112,6 +114,7 @@ enum Hook {
    Color,
    Range,
    Alerts,
+   Tagged,
    Cancel,
    Done,
 }
@@ -130,11 +133,14 @@ struct Held {
 }
 
 /// The dialog the header button opens, the line naming the pick, and the
-/// bar following the range where this build has one.
+/// bar following the range and the badge the checkbox shows, where this build
+/// has them.
 struct Demo {
    _dialog: Mounted,
    picked:  Node,
    bar:     Option<Node>,
+   /// The checkbox's row and the badge it shows.
+   tagged:  (Node, Option<Node>),
 }
 
 thread_local! {
@@ -229,6 +235,26 @@ fn open_demo() -> Result<Demo, UiError> {
       root.insert(&label("Notifications")?, None);
       root.insert(&alerts, None);
    }
+   let row = Node::create(Hook::Dialog.into(), &Component::Row(Stack {
+      gap:   Space::Sm,
+      align: Align::Center,
+      wrap:  false,
+   }))?;
+   if let Ok(tagged) = Node::create_checkbox(Hook::Tagged.into(), &Checkbox {
+      label:   "Tag it as new".to_owned(),
+      checked: true,
+   }) {
+      row.insert(&tagged, None);
+   }
+   let badge = Node::create_badge(Hook::Dialog.into(), &Badge {
+      text:  "NEW".to_owned(),
+      color: None,
+   })
+   .ok();
+   if let Some(badge) = &badge {
+      row.insert(badge, None);
+   }
+   root.insert(&row, None);
 
    let footer = Node::create(Hook::Dialog.into(), &Component::Row(stack(Space::Sm)))?;
    for (tag, label, style) in [
@@ -257,6 +283,7 @@ fn open_demo() -> Result<Demo, UiError> {
       _dialog: dialog,
       picked,
       bar,
+      tagged: (row, badge),
    })
 }
 
@@ -376,6 +403,17 @@ impl Plugin for Example {
             DEMO.with_borrow(|demo| {
                if let Some(demo) = demo {
                   let _ = demo.picked.update(&picked(value));
+               }
+            });
+         },
+         (Hook::Tagged, Event::Toggled(on)) => {
+            DEMO.with_borrow(|demo| {
+               if let Some((row, Some(badge))) = demo.as_ref().map(|demo| &demo.tagged) {
+                  if *on {
+                     row.insert(badge, None);
+                  } else {
+                     row.remove(badge);
+                  }
                }
             });
          },
