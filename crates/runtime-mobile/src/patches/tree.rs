@@ -355,7 +355,9 @@ pub fn draft(page: u32, node: &PageNode) -> Draft {
          select(page, node.key, entries, selected.as_deref())
       },
       // Phones offer none: the runtime refuses it before a page can hold one.
-      PageKind::Segmented { .. } => view(ViewKind::View, Vec::new(), Vec::new()),
+      PageKind::Segmented { .. } | PageKind::Progress { .. } => {
+         view(ViewKind::View, Vec::new(), Vec::new())
+      },
    }
 }
 

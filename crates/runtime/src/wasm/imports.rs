@@ -2206,6 +2206,22 @@ impl ui::HostNode for Guest {
       self.update_made(&node, Made::Segmented(select))
    }
 
+   fn create_progress(
+      &mut self,
+      tag: u32,
+      progress: ui::Progress,
+   ) -> Result<Resource<Node>, ui::UiError> {
+      self.create_control(tag, PageControl::Progress, Made::Progress(progress))
+   }
+
+   fn update_progress(
+      &mut self,
+      node: Resource<Node>,
+      progress: ui::Progress,
+   ) -> Result<(), ui::UiError> {
+      self.update_made(&node, Made::Progress(progress))
+   }
+
    fn set_code_highlight(&mut self, node: Resource<Node>, enabled: bool) -> Result<(), ui::UiError> {
       let tree = self.tree(&node)?;
       let mut data = lock(&tree);

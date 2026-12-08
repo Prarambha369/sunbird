@@ -82,6 +82,12 @@ interface ui {
       selected: option<string>,
    }
 
+   /// Discord's progress bar, filled `value` of the way from 0 to 1. Screen readers read `label`.
+   record progress {
+      value: f32,
+      label: string,
+   }
+
    enum dialog-size { small, medium, large }
 
    record dialog {
@@ -137,6 +143,10 @@ interface ui {
       create-segmented: static func(tag: u32, select: select) -> result<node, ui-error>;
       /// `wrong-kind` on a node not made with `create-segmented`.
       update-segmented: func(select: select) -> result<_, ui-error>;
+      /// Discord's progress bar. Refused like `create-segmented` where there is none.
+      create-progress: static func(tag: u32, progress: progress) -> result<node, ui-error>;
+      /// `wrong-kind` on a node not made with `create-progress`.
+      update-progress: func(progress: progress) -> result<_, ui-error>;
    }
 
    /// 0xAARRGGBB.

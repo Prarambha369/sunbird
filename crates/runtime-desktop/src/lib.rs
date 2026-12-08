@@ -1621,6 +1621,7 @@ impl Platform for Desktop {
    fn page_control(&self, control: PageControl) -> Result<(), UiRefusal> {
       let drawn = match control {
          PageControl::Segmented => gpui::hosted::has_segmented(),
+         PageControl::Progress => gpui::hosted::has_progress(),
       };
       if drawn && modal::hooked() && gpui::supports_push_any() {
          Ok(())

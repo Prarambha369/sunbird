@@ -3653,9 +3653,24 @@ impl Tree<'_> {
          PageKind::Icon(IconSpec::Url(url)) => image_div(url, 20, 20),
          PageKind::Image { url, width, height } => image_div(url, *width, *height),
          PageKind::Select { entries, selected } => self.select(node, entries, selected.as_deref()),
+         PageKind::Segmented { .. } | PageKind::Progress { .. } => self.discords(node),
+      }
+   }
+
+   /// A control only Discord's own component draws, which the runtime only
+   /// lets a page hold where this build has it.
+   fn discords(&self, node: &PageNode) -> Option<RawDiv> {
+      match &node.kind {
          PageKind::Segmented { entries, selected } => {
             self.segmented(node, entries, selected.as_deref())
          },
+         PageKind::Progress { value, label } => {
+            let mut bar = gpui::hosted::progress(&self.id(node), *value, label)?;
+            let mut wrap = gpui::raw_div()?;
+            gpui::style_div(&mut wrap, |s| s.length(s.at.size[0], W_FULL));
+            gpui::push_any(&mut wrap, &mut bar).then_some(wrap)
+         },
+         _ => None,
       }
    }
 

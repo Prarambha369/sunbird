@@ -53,6 +53,7 @@ pub(crate) enum Made {
    Component(ui::Component),
    Select(ui::Select),
    Segmented(ui::Select),
+   Progress(ui::Progress),
 }
 
 impl Made {
@@ -104,7 +105,7 @@ impl NodeData {
    pub(crate) const fn component(&self) -> Option<&ui::Component> {
       match &self.made {
          Made::Component(component) => Some(component),
-         Made::Select(_) | Made::Segmented(_) => None,
+         _ => None,
       }
    }
 }
@@ -173,6 +174,17 @@ fn draw(node: &Arc<Mutex<NodeData>>, keys: &mut BTreeMap<u32, Weak<Mutex<NodeDat
          PageKind::Segmented {
             entries:  entries(select),
             selected: data.typed.clone().or_else(|| select.selected.clone()),
+         }
+      },
+      Made::Progress(progress) => {
+         PageKind::Progress {
+            // `clamp` keeps a NaN, which would reach the bar.
+            value: if progress.value.is_nan() {
+               0.0
+            } else {
+               progress.value.clamp(0.0, 1.0)
+            },
+            label: progress.label.clone(),
          }
       },
    };

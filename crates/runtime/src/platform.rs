@@ -450,6 +450,11 @@ pub enum PageKind {
       entries:  Vec<SelectEntry>,
       selected: Option<String>,
    },
+   /// Discord's progress bar, `value` from 0 to 1, `label` for screen readers.
+   Progress {
+      value: f32,
+      label: String,
+   },
 }
 
 /// A page control only the client's own component draws, which a platform
@@ -457,6 +462,7 @@ pub enum PageKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageControl {
    Segmented,
+   Progress,
 }
 
 /// What the user did on a wasm plugin's page.

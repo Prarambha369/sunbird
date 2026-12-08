@@ -10,9 +10,15 @@ use std::{
 
 use phoenix_sigs::{
    layout,
-   locate::hosted::segmented::{
-      self,
-      Segmented,
+   locate::hosted::{
+      progress::{
+         self,
+         Progress,
+      },
+      segmented::{
+         self,
+         Segmented,
+      },
    },
 };
 
@@ -20,6 +26,7 @@ use super::{
    RawAnyElement,
    RcFnVtbl,
    SYMBOLS,
+   SharedString,
    Scratch,
    alloc_rc_u64,
    host_alloc,
@@ -52,9 +59,110 @@ struct SegmentedSymbols {
 
 static SEGMENTED: OnceLock<SegmentedSymbols> = OnceLock::new();
 
+/// `ProgressBar::new(sret, id ptr, id len, &label, &Location)`.
+type ProgressNewFn =
+   unsafe extern "C" fn(*mut Raw, *const u8, usize, *mut SharedString, *const c_void) -> *mut Raw;
+
+struct ProgressSymbols {
+   new:          ProgressNewFn,
+   into_any:     IntoAnyFn,
+   value:        usize,
+   min:          usize,
+   max:          usize,
+   size_variant: usize,
+}
+
+static PROGRESS: OnceLock<ProgressSymbols> = OnceLock::new();
+
+/// The bar height Discord's dialogs pick, the second smallest of four (the
+/// native survey and Send Feedback).
+const DIALOG_BAR: u8 = 1;
+
 /// Resolves the hosted components, after [`super::locate`].
 pub fn locate(ix: &crate::located::LazyIndex<'_>) {
    locate_segmented(ix);
+   locate_progress(ix);
+}
+
+/// `found`, or why there is none, logged under `what`.
+fn usable<T>(what: &str, found: Result<Option<T>, String>, size: impl Fn(&T) -> usize) -> Option<T> {
+   match found {
+      Ok(Some(found)) if size(&found) <= layout::SCRATCH_CAP => Some(found),
+      Ok(Some(found)) => {
+         log::warn!("desktop gpui: {what} is {:#x} bytes", size(&found));
+         None
+      },
+      Ok(None) => {
+         log::info!("desktop gpui: this build has no {what} to build");
+         None
+      },
+      Err(err) => {
+         log::warn!("desktop gpui: {err}, no {what}");
+         None
+      },
+   }
+}
+
+fn locate_progress(ix: &crate::located::LazyIndex<'_>) {
+   let located = crate::located::get("hosted::progress", || progress::progress(ix))
+      .and_then(|found| {
+         found
+            .map(|p| {
+               Ok(Progress {
+                  new: sret_wrap(p.new)?,
+                  into_any: sret_wrap(p.into_any)?,
+                  ..p
+               })
+            })
+            .transpose()
+      });
+   let Some(found) = usable("ProgressBar", located, |found| found.size) else {
+      return;
+   };
+   // SAFETY: decoded from the native survey, which calls them with these
+   // Rust-ABI signatures.
+   let symbols = unsafe {
+      ProgressSymbols {
+         new:          std::mem::transmute::<usize, ProgressNewFn>(found.new),
+         into_any:     std::mem::transmute::<usize, IntoAnyFn>(found.into_any),
+         value:        found.value,
+         min:          found.min,
+         max:          found.max,
+         size_variant: found.size_variant,
+      }
+   };
+   let _ = PROGRESS.set(symbols);
+   log::info!("desktop gpui: resolved ProgressBar builders {found:x?}");
+}
+
+/// Whether this build has a `ProgressBar` to build.
+pub fn has_progress() -> bool {
+   PROGRESS.get().is_some()
+}
+
+/// Discord's `ProgressBar`, filled `value` of the way (0 to 1), read out as
+/// `label`.
+pub fn progress(id: &str, value: f32, label: &str) -> Option<RawAnyElement> {
+   let bar = PROGRESS.get()?;
+   let sym = SYMBOLS.get()?;
+   let id = intern(id);
+   let mut label = SharedString::from_str(label);
+   let mut raw = Raw::zeroed();
+   // SAFETY: `new` builds into a buffer `locate_progress` checked fits it and
+   // moves `label` in.
+   unsafe { (bar.new)(&raw mut raw, id.as_ptr(), id.len(), &raw mut label, sym.caller_loc) };
+   // Discord's own call sites set the range and height in place, which have
+   // no setters.
+   raw.put(bar.min, 0.0_f32);
+   raw.put(bar.max, 1.0_f32);
+   raw.put(bar.value, value);
+   raw.put(bar.size_variant, DIALOG_BAR);
+   let mut out = MaybeUninit::<RawAnyElement>::uninit();
+   // SAFETY: moves the bar into a 32-byte `AnyElement`.
+   unsafe {
+      (bar.into_any)(out.as_mut_ptr(), &raw mut raw, sym.caller_loc);
+      Some(out.assume_init())
+   }
 }
 
 fn locate_segmented(ix: &crate::located::LazyIndex<'_>) {
@@ -72,21 +180,9 @@ fn locate_segmented(ix: &crate::located::LazyIndex<'_>) {
             })
             .transpose()
       });
-   let found = match located {
-      Ok(Some(found)) => found,
-      Ok(None) => {
-         log::info!("desktop gpui: this build has no SegmentedControl to build");
-         return;
-      },
-      Err(err) => {
-         log::warn!("desktop gpui: {err}, no segmented controls");
-         return;
-      },
-   };
-   if found.size > layout::SCRATCH_CAP {
-      log::warn!("desktop gpui: SegmentedControl is {:#x} bytes", found.size);
+   let Some(found) = usable("SegmentedControl", located, |found| found.size) else {
       return;
-   }
+   };
    // SAFETY: decoded from the Go Live quality upsell, which calls them with
    // these Rust-ABI signatures.
    let symbols = unsafe {
