@@ -181,10 +181,20 @@ fn icon_of(glyph: &Glyph) -> Option<gpui::Icon> {
 
 #[derive(PartialEq, Eq)]
 enum CacheEntry {
-   Pending,
+   /// What the previous render drew, shown until this one settles so a
+   /// re-render never draws the row bare for a frame.
+   Pending(Vec<RenderedAccessory>),
    /// What JS plugins drew, shown while the worker asks wasm decorators.
    Partial(Vec<RenderedAccessory>),
    Ready(Vec<RenderedAccessory>),
+}
+
+impl CacheEntry {
+   fn shown(&self) -> &[RenderedAccessory] {
+      match self {
+         Self::Pending(items) | Self::Partial(items) | Self::Ready(items) => items,
+      }
+   }
 }
 
 static ORIG_RENDER_ROW: OnceLock<RenderRowFn> = OnceLock::new();
@@ -228,16 +238,30 @@ fn wasm_active() -> bool {
 /// Forgets what was drawn for `message_id`, or for every message, so wasm
 /// decorators are asked again.
 pub fn redecorate(message_id: Option<u64>) {
-   if active() {
-      ensure_worker();
-   }
-   if let Ok(mut map) = CACHE.write() {
-      match message_id {
-         Some(id) => map.remove(id),
-         None => map.clear(),
+   let (Some(id), true) = (message_id, active()) else {
+      if let Ok(mut map) = CACHE.write() {
+         match message_id {
+            Some(id) => map.remove(id),
+            None => map.clear(),
+         }
       }
+      redraw();
+      return;
+   };
+   // Wasm decorators only answer on the worker, so dropping the entry drew
+   // the row bare until it did (a one-frame flicker on each redecorate).
+   let queued = CACHE.write().is_ok_and(|mut map| {
+      let Some(shown) = map.get(id).map(|entry| entry.shown().to_vec()) else {
+         return false;
+      };
+      map.insert(id, CacheEntry::Pending(shown));
+      true
+   });
+   if queued {
+      let _ = ensure_worker().send(id);
+   } else {
+      redraw();
    }
-   redraw();
 }
 static CACHE: LazyLock<RwLock<BoundedCache<CacheEntry>>> =
    LazyLock::new(|| RwLock::new(BoundedCache::new(MAX_CACHE_ENTRIES)));
@@ -262,7 +286,8 @@ pub fn clear_cache() {
 /// An explicit update supersedes the previous render and its promises.
 pub fn begin_render(message_id: u64) -> Option<u64> {
    let mut map = CACHE.write().ok()?;
-   map.insert(message_id, CacheEntry::Pending);
+   let shown = map.get(message_id).map_or_else(Vec::new, |entry| entry.shown().to_vec());
+   map.insert(message_id, CacheEntry::Pending(shown));
    map.revision(message_id)
 }
 
@@ -272,7 +297,7 @@ pub fn begin_render(message_id: u64) -> Option<u64> {
 fn publish(message_id: u64, items: Vec<RenderedAccessory>, revision: u64) -> bool {
    let wasm_after = wasm_active();
    let changed = CACHE.write().is_ok_and(|mut map| {
-      if !matches!(map.get(message_id), Some(CacheEntry::Pending)) {
+      if !matches!(map.get(message_id), Some(CacheEntry::Pending(_))) {
          return false;
       }
       let entry = settled(items, wasm_after);
@@ -314,14 +339,14 @@ pub fn add_resolved(
 ) {
    let pending = CACHE
       .read()
-      .is_ok_and(|map| matches!(map.get(message_id), Some(CacheEntry::Pending)));
+      .is_ok_and(|map| matches!(map.get(message_id), Some(CacheEntry::Pending(_))));
    let sync = if pending { sync() } else { Vec::new() };
    let wasm_after = pending && wasm_active();
    let changed = CACHE.write().is_ok_and(|mut map| {
       let (mut items, partial) = match map.get(message_id) {
          Some(CacheEntry::Ready(items)) => (items.clone(), false),
          Some(CacheEntry::Partial(items)) => (items.clone(), true),
-         Some(CacheEntry::Pending) => (sync, wasm_after),
+         Some(CacheEntry::Pending(_)) => (sync, wasm_after),
          None => return false,
       };
       items.push(item);
@@ -337,16 +362,17 @@ pub fn add_resolved(
 }
 
 /// Settles a `Pending` or `Partial` entry with what the worker drew, on top
-/// of the JS results a `Partial` holds by now.
+/// of the JS results a `Partial` holds by now. True when what the row shows
+/// changed.
 fn complete(message_id: u64, items: Vec<RenderedAccessory>, revision: u64) -> bool {
    CACHE.write().is_ok_and(|mut map| {
       let items = match map.get(message_id) {
-         Some(CacheEntry::Pending) => items,
+         Some(CacheEntry::Pending(_)) => items,
          Some(CacheEntry::Partial(js)) => js.iter().cloned().chain(items).collect(),
          _ => return false,
       };
       let previous = map.replace_at(message_id, revision, settled(items, false));
-      previous.is_some_and(|old| Some(&old) != map.get(message_id))
+      previous.is_some_and(|old| map.get(message_id).is_some_and(|new| old.shown() != new.shown()))
    })
 }
 
@@ -364,7 +390,7 @@ fn ensure_worker() -> &'static mpsc::Sender<u64> {
                   }
                   let Some((revision, partial)) = CACHE.read().ok().and_then(|map| {
                      let partial = match map.get(mid)? {
-                        CacheEntry::Pending => false,
+                        CacheEntry::Pending(_) => false,
                         CacheEntry::Partial(_) => true,
                         CacheEntry::Ready(_) => return None,
                      };
@@ -389,10 +415,7 @@ fn ensure_worker() -> &'static mpsc::Sender<u64> {
                         },
                      ));
                   }
-                  let non_empty = !items.is_empty();
-                  if complete(mid, items, revision) {
-                     any_visible |= non_empty;
-                  }
+                  any_visible |= complete(mid, items, revision);
                }
                if any_visible {
                   redraw();
@@ -406,14 +429,15 @@ fn ensure_worker() -> &'static mpsc::Sender<u64> {
 fn lookup_cached(message_id: u64, render: RenderContext) -> Option<Vec<RenderedAccessory>> {
    let in_header = crate::headers::has_header(message_id);
    let cached = || {
-      let items = match CACHE.read().ok()?.get(message_id)? {
-         CacheEntry::Ready(items) | CacheEntry::Partial(items) => items
-            .iter()
-            .filter(|item| !(in_header && item.header))
-            .cloned()
-            .collect::<Vec<_>>(),
-         CacheEntry::Pending => return None,
-      };
+      let items = CACHE
+         .read()
+         .ok()?
+         .get(message_id)?
+         .shown()
+         .iter()
+         .filter(|item| !(in_header && item.header))
+         .cloned()
+         .collect::<Vec<_>>();
       (!items.is_empty()).then_some(items)
    };
    if CACHE.read().is_ok_and(|map| map.contains_key(message_id)) {
@@ -423,7 +447,7 @@ fn lookup_cached(message_id: u64, render: RenderContext) -> Option<Vec<RenderedA
       if map.contains_key(message_id) {
          return None;
       }
-      map.insert(message_id, CacheEntry::Pending);
+      map.insert(message_id, CacheEntry::Pending(Vec::new()));
       map.revision(message_id)
    })?;
    let Some(items) = render_now(&SLOW, |engine| {
@@ -480,12 +504,7 @@ pub fn header_items(message_id: u64) -> Vec<RenderedAccessory> {
 /// `MessageRow::render`). Cache misses are queued right afterward by
 /// `render_row_detour`, which triggers a repaint.
 pub fn cached_tint(message_id: u64) -> Option<u32> {
-   match CACHE.read().ok()?.get(message_id)? {
-      CacheEntry::Ready(items) | CacheEntry::Partial(items) => {
-         items.iter().rev().find_map(|item| item.tint)
-      },
-      CacheEntry::Pending => None,
-   }
+   CACHE.read().ok()?.get(message_id)?.shown().iter().rev().find_map(|item| item.tint)
 }
 
 /// Converts plugin ARGB (`0xAARRGGBB`, with `0x00RRGGBB` treated as opaque)
