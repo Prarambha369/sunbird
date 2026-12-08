@@ -52,6 +52,7 @@ use phoenix_runtime::{
    Holding,
    MountSlot,
    Notice,
+   PageControl,
    PageSpec,
    Platform,
    Plugin,
@@ -253,6 +254,17 @@ impl Platform for Mobile {
 
    fn here(&self) -> Here {
       patches::here()
+   }
+
+   /// Phoenix's settings rows stand in for a radio group and a checkbox, and
+   /// it has nothing like the others.
+   fn page_control(&self, control: PageControl) -> Result<(), UiRefusal> {
+      match control {
+         PageControl::Radio | PageControl::Checkbox => Ok(()),
+         PageControl::Segmented | PageControl::Progress | PageControl::Badge => {
+            Err(UiRefusal::NotOnThisPlatform)
+         },
+      }
    }
 
    fn insert_composer(&self, text: &str) -> Result<(), UiRefusal> {

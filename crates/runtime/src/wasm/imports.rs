@@ -2218,6 +2218,30 @@ impl ui::HostNode for Guest {
       self.update_made(&node, Made::Radio(select))
    }
 
+   fn create_checkbox(
+      &mut self,
+      tag: u32,
+      checkbox: ui::Checkbox,
+   ) -> Result<Resource<Node>, ui::UiError> {
+      self.create_control(tag, PageControl::Checkbox, Made::Checkbox(checkbox))
+   }
+
+   fn update_checkbox(
+      &mut self,
+      node: Resource<Node>,
+      checkbox: ui::Checkbox,
+   ) -> Result<(), ui::UiError> {
+      self.update_made(&node, Made::Checkbox(checkbox))
+   }
+
+   fn create_badge(&mut self, tag: u32, badge: ui::Badge) -> Result<Resource<Node>, ui::UiError> {
+      self.create_control(tag, PageControl::Badge, Made::Badge(badge))
+   }
+
+   fn update_badge(&mut self, node: Resource<Node>, badge: ui::Badge) -> Result<(), ui::UiError> {
+      self.update_made(&node, Made::Badge(badge))
+   }
+
    fn create_progress(
       &mut self,
       tag: u32,

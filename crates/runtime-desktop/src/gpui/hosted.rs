@@ -11,6 +11,14 @@ use std::{
 use phoenix_sigs::{
    layout,
    locate::hosted::{
+      badge::{
+         self,
+         TextBadge,
+      },
+      checkbox::{
+         self,
+         Checkbox,
+      },
       progress::{
          self,
          Progress,
@@ -102,11 +110,156 @@ struct RadioSymbols {
 
 static RADIO: OnceLock<RadioSymbols> = OnceLock::new();
 
+/// `Checkbox::new(sret, id ptr, id len, &label, checked)`.
+type CheckboxNewFn =
+   unsafe extern "C" fn(*mut Raw, *const u8, usize, *mut SharedString, bool) -> *mut Raw;
+
+struct CheckboxSymbols {
+   new:       CheckboxNewFn,
+   into_any:  IntoAnyFn,
+   on_change: usize,
+   flag:      usize,
+}
+
+static CHECKBOX: OnceLock<CheckboxSymbols> = OnceLock::new();
+
+/// `TextBadge::new(sret, &text)`.
+type BadgeNewFn = unsafe extern "C" fn(*mut Raw, *mut SharedString) -> *mut Raw;
+
+struct BadgeSymbols {
+   new:        BadgeNewFn,
+   into_any:   IntoAnyFn,
+   background: usize,
+}
+
+static BADGE: OnceLock<BadgeSymbols> = OnceLock::new();
+
 /// Resolves the hosted components, after [`super::locate`].
 pub fn locate(ix: &crate::located::LazyIndex<'_>) {
    locate_segmented(ix);
    locate_progress(ix);
    locate_radio(ix);
+   locate_checkbox(ix);
+   locate_badge(ix);
+}
+
+fn locate_checkbox(ix: &crate::located::LazyIndex<'_>) {
+   let located = crate::located::get("hosted::checkbox", || checkbox::checkbox(ix))
+      .and_then(|found| {
+         found
+            .map(|c| {
+               Ok(Checkbox {
+                  new: sret_wrap(c.new)?,
+                  into_any: sret_wrap(c.into_any)?,
+                  ..c
+               })
+            })
+            .transpose()
+      });
+   let Some(found) = usable("Checkbox", located, |found| found.size) else {
+      return;
+   };
+   // SAFETY: decoded from the leave group DM dialog, which calls them with
+   // these Rust-ABI signatures.
+   let symbols = unsafe {
+      CheckboxSymbols {
+         new:       std::mem::transmute::<usize, CheckboxNewFn>(found.new),
+         into_any:  std::mem::transmute::<usize, IntoAnyFn>(found.into_any),
+         on_change: found.on_change,
+         flag:      found.flag,
+      }
+   };
+   let _ = CHECKBOX.set(symbols);
+   log::info!("desktop gpui: resolved Checkbox builders {found:x?}");
+}
+
+/// Whether this build has a `Checkbox` to build.
+pub fn has_checkbox() -> bool {
+   CHECKBOX.get().is_some()
+}
+
+/// Discord's `Checkbox` beside `label`, whose `on_change` calls `vtbl` with
+/// `action_id` and the new state.
+pub fn checkbox(
+   id: &str,
+   label: &str,
+   checked: bool,
+   vtbl: *const RcFnVtbl,
+   action_id: u64,
+) -> Option<RawAnyElement> {
+   let boxed = CHECKBOX.get()?;
+   let sym = SYMBOLS.get()?;
+   let rc_ptr = alloc_rc_u64(action_id)?;
+   let id = intern(id);
+   let mut label = SharedString::from_str(label);
+   let mut raw = Raw::zeroed();
+   // SAFETY: `new` builds into a buffer `locate_checkbox` checked fits it and
+   // moves `label` in.
+   unsafe { (boxed.new)(&raw mut raw, id.as_ptr(), id.len(), &raw mut label, checked) };
+   // Discord's dialogs set it right after `new`, as these do.
+   raw.put(boxed.flag, 1u8);
+   // The default `on_change` is `None`, which owns nothing.
+   raw.put(boxed.on_change, rc_ptr);
+   raw.put(boxed.on_change + 8, vtbl);
+   let mut out = MaybeUninit::<RawAnyElement>::uninit();
+   // SAFETY: moves the checkbox into a 32-byte `AnyElement`.
+   unsafe {
+      (boxed.into_any)(out.as_mut_ptr(), &raw mut raw, sym.caller_loc);
+      Some(out.assume_init())
+   }
+}
+
+fn locate_badge(ix: &crate::located::LazyIndex<'_>) {
+   let located = crate::located::get("hosted::badge", || badge::text_badge(ix)).and_then(|b| {
+      Ok(Some(TextBadge {
+         new: sret_wrap(b.new)?,
+         into_any: sret_wrap(b.into_any)?,
+         ..b
+      }))
+   });
+   let Some(found) = usable("TextBadge", located, |found| found.size) else {
+      return;
+   };
+   // SAFETY: decoded from Discord's own badges, which call them with these
+   // Rust-ABI signatures.
+   let symbols = unsafe {
+      BadgeSymbols {
+         new:        std::mem::transmute::<usize, BadgeNewFn>(found.new),
+         into_any:   std::mem::transmute::<usize, IntoAnyFn>(found.into_any),
+         background: found.background,
+      }
+   };
+   let _ = BADGE.set(symbols);
+   log::info!("desktop gpui: resolved TextBadge builders {found:x?}");
+}
+
+/// Whether this build has a `TextBadge` to build.
+pub fn has_badge() -> bool {
+   BADGE.get().is_some()
+}
+
+/// Discord's `TextBadge` reading `text`, filled with `rgba` (0xRRGGBBAA) or
+/// the theme's color.
+pub fn badge(text: &str, rgba: Option<u32>) -> Option<RawAnyElement> {
+   let badge = BADGE.get()?;
+   let sym = SYMBOLS.get()?;
+   let mut text = SharedString::from_str(text);
+   let mut raw = Raw::zeroed();
+   // SAFETY: `new` builds into a buffer `locate_badge` checked fits it and
+   // moves `text` in.
+   unsafe { (badge.new)(&raw mut raw, &raw mut text) };
+   // An `Option<u32>`: its tag, then the color. Discord's "New" badge fills
+   // it this way in place.
+   if let Some(rgba) = rgba {
+      raw.put(badge.background, 1u32);
+      raw.put(badge.background + 4, rgba);
+   }
+   let mut out = MaybeUninit::<RawAnyElement>::uninit();
+   // SAFETY: moves the badge into a 32-byte `AnyElement`.
+   unsafe {
+      (badge.into_any)(out.as_mut_ptr(), &raw mut raw, sym.caller_loc);
+      Some(out.assume_init())
+   }
 }
 
 /// `found`, or why there is none, logged under `what`.

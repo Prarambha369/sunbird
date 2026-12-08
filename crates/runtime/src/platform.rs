@@ -460,6 +460,16 @@ pub enum PageKind {
       entries:  Vec<SelectEntry>,
       selected: Option<String>,
    },
+   /// A checkbox and its label. Clicks report [`PageEvent::Toggled`].
+   Checkbox {
+      label:   String,
+      checked: bool,
+   },
+   /// Discord's text badge, filled with `color` (0xRRGGBB) or the theme's.
+   Badge {
+      text:  String,
+      color: Option<u32>,
+   },
 }
 
 /// A page control only the client's own component draws, which a platform
@@ -469,6 +479,8 @@ pub enum PageControl {
    Segmented,
    Progress,
    Radio,
+   Checkbox,
+   Badge,
 }
 
 /// What the user did on a wasm plugin's page.

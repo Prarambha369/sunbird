@@ -55,6 +55,8 @@ pub(crate) enum Made {
    Segmented(ui::Select),
    Progress(ui::Progress),
    Radio(ui::Select),
+   Checkbox(ui::Checkbox),
+   Badge(ui::Badge),
 }
 
 impl Made {
@@ -181,6 +183,18 @@ fn draw(node: &Arc<Mutex<NodeData>>, keys: &mut BTreeMap<u32, Weak<Mutex<NodeDat
          PageKind::Radio {
             entries:  entries(select),
             selected: data.typed.clone().or_else(|| select.selected.clone()),
+         }
+      },
+      Made::Checkbox(checkbox) => {
+         PageKind::Checkbox {
+            label:   checkbox.label.clone(),
+            checked: checkbox.checked,
+         }
+      },
+      Made::Badge(badge) => {
+         PageKind::Badge {
+            text:  badge.text.clone(),
+            color: badge.color,
          }
       },
       Made::Progress(progress) => {
@@ -497,10 +511,17 @@ pub fn event(id: u64, event: PageEvent) {
    };
    let mut data = lock(&node);
    let tag = data.tag;
-   let select = data.made.picks();
+   let mut select = data.made.picks();
    let ui_event = match event {
       PageEvent::Pressed(_) => UiEvent::Press,
-      PageEvent::Toggled(_, on) => UiEvent::Toggled(on),
+      PageEvent::Toggled(_, on) => {
+         // The user's click shows until the plugin sets the box again.
+         if let Made::Checkbox(checkbox) = &mut data.made {
+            checkbox.checked = on;
+            select = true;
+         }
+         UiEvent::Toggled(on)
+      },
       PageEvent::Typed(_, text) => {
          data.typed = Some(text.clone());
          UiEvent::Input(text)
@@ -512,7 +533,8 @@ pub fn event(id: u64, event: PageEvent) {
    // once the page draws again. That redraw runs as the plugin's job, which
    // holds its store like the plugin's own redraws, so an older drawing can't
    // land after a newer one.
-   let feedback = (select && matches!(ui_event, UiEvent::Input(_))).then_some(node);
+   let feedback =
+      (select && matches!(ui_event, UiEvent::Input(_) | UiEvent::Toggled(_))).then_some(node);
    let Some(session) = session.upgrade() else {
       return;
    };

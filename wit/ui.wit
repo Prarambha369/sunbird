@@ -88,6 +88,18 @@ interface ui {
       label: string,
    }
 
+   /// Discord's checkbox with `label` beside it. A click sends `toggled`.
+   record checkbox {
+      label: string,
+      checked: bool,
+   }
+
+   /// Discord's text badge, like a "New" tag. `color` fills it, else the theme's color does.
+   record badge {
+      text: string,
+      color: option<rgb>,
+   }
+
    enum dialog-size { small, medium, large }
 
    record dialog {
@@ -153,6 +165,15 @@ interface ui {
       create-radio: static func(tag: u32, select: select) -> result<node, ui-error>;
       /// `wrong-kind` on a node not made with `create-radio`.
       update-radio: func(select: select) -> result<_, ui-error>;
+      /// Discord's checkbox. Phones draw a settings row with a check while it is checked. Refused
+      /// like `create-segmented` on desktop builds without it.
+      create-checkbox: static func(tag: u32, checkbox: checkbox) -> result<node, ui-error>;
+      /// `wrong-kind` on a node not made with `create-checkbox`.
+      update-checkbox: func(checkbox: checkbox) -> result<_, ui-error>;
+      /// Discord's text badge. Refused like `create-segmented` where there is none.
+      create-badge: static func(tag: u32, badge: badge) -> result<node, ui-error>;
+      /// `wrong-kind` on a node not made with `create-badge`.
+      update-badge: func(badge: badge) -> result<_, ui-error>;
    }
 
    /// 0xAARRGGBB.

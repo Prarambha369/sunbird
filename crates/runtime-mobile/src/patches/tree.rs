@@ -224,6 +224,26 @@ fn pressable(mut draft: Draft, label: &str, press: Handler) -> Draft {
 /// scrolls under.
 const UNDER_FOOTER: f32 = 48.0;
 
+/// A control: picks as settings rows with a check on the pick, and a
+/// checkbox as one row checked while it is. Phoenix has no settings row like
+/// the others, so the runtime refuses them on phones before a page can hold
+/// one.
+fn control(page: u32, node: &PageNode) -> Draft {
+   match &node.kind {
+      PageKind::Select { entries, selected } | PageKind::Radio { entries, selected } => {
+         select(page, node.key, entries, selected.as_deref())
+      },
+      PageKind::Checkbox { label, checked } => {
+         group(std::iter::once(check_row(label, *checked, Handler::Tree {
+            page,
+            key: node.key,
+            toggle: Some(!checked),
+         })))
+      },
+      _ => view(ViewKind::View, Vec::new(), Vec::new()),
+   }
+}
+
 /// What phone page `phone` shows: the page's tree, under a dialog's subtitle
 /// and over its footer.
 fn body(phone: u32, page: &PageSpec) -> Draft {
@@ -351,13 +371,8 @@ pub fn draft(page: u32, node: &PageNode) -> Draft {
             Vec::new(),
          )
       },
-      PageKind::Select { entries, selected } | PageKind::Radio { entries, selected } => {
-         select(page, node.key, entries, selected.as_deref())
-      },
-      // Phones offer none: the runtime refuses it before a page can hold one.
-      PageKind::Segmented { .. } | PageKind::Progress { .. } => {
-         view(ViewKind::View, Vec::new(), Vec::new())
-      },
+      // Picks, checkboxes and the controls only desktop draws.
+      _ => control(page, node),
    }
 }
 

@@ -1623,6 +1623,8 @@ impl Platform for Desktop {
          PageControl::Segmented => gpui::hosted::has_segmented(),
          PageControl::Progress => gpui::hosted::has_progress(),
          PageControl::Radio => gpui::hosted::has_radio() && modal::has_element_ids(),
+         PageControl::Checkbox => gpui::hosted::has_checkbox(),
+         PageControl::Badge => gpui::hosted::has_badge(),
       };
       if drawn && modal::hooked() && gpui::supports_push_any() {
          Ok(())

@@ -3669,9 +3669,8 @@ impl Tree<'_> {
          PageKind::Icon(IconSpec::Url(url)) => image_div(url, 20, 20),
          PageKind::Image { url, width, height } => image_div(url, *width, *height),
          PageKind::Select { entries, selected } => self.select(node, entries, selected.as_deref()),
-         PageKind::Segmented { .. } | PageKind::Progress { .. } | PageKind::Radio { .. } => {
-            self.discords(node)
-         },
+         // Segmented controls, progress bars, radios, checkboxes and badges.
+         _ => self.discords(node),
       }
    }
 
@@ -3694,6 +3693,27 @@ impl Tree<'_> {
             let mut wrap = gpui::raw_div()?;
             gpui::style_div(&mut wrap, |s| s.length(s.at.size[0], W_FULL));
             gpui::push_any(&mut wrap, &mut group).then_some(wrap)
+         },
+         PageKind::Checkbox { label, checked } => {
+            let on_event = Arc::clone(self.on_event);
+            let key = node.key;
+            let action = register_modal_action(ModalAction::Switch(Arc::new(move |on| {
+               on_event(PageEvent::Toggled(key, on));
+            })));
+            let mut checkbox = gpui::hosted::checkbox(
+               &self.id(node),
+               label,
+               *checked,
+               &raw const MODAL_SWITCH_VTBL,
+               action,
+            )?;
+            let mut row = gpui::h_row(0.0, false)?;
+            gpui::push_any(&mut row, &mut checkbox).then_some(row)
+         },
+         PageKind::Badge { text, color } => {
+            let mut badge = gpui::hosted::badge(text, color.map(|rgb| rgb << 8 | 0xFF))?;
+            let mut row = gpui::h_row(0.0, false)?;
+            gpui::push_any(&mut row, &mut badge).then_some(row)
          },
          PageKind::Progress { value, label } => {
             let mut bar = gpui::hosted::progress(&self.id(node), *value, label)?;
