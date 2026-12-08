@@ -49,6 +49,7 @@ use sunbird::plugin::{
       Mounted,
       Node,
       Piece,
+      Progress,
       Rendered,
       Select,
       SelectEntry,
@@ -110,6 +111,7 @@ enum Hook {
    Dialog,
    Color,
    Range,
+   Alerts,
    Cancel,
    Done,
 }
@@ -127,10 +129,12 @@ struct Held {
    typo:      Pattern,
 }
 
-/// The dialog the header button opens, and the line naming the pick.
+/// The dialog the header button opens, the line naming the pick, and the
+/// bar following the range where this build has one.
 struct Demo {
    _dialog: Mounted,
    picked:  Node,
+   bar:     Option<Node>,
 }
 
 thread_local! {
@@ -140,6 +144,22 @@ thread_local! {
 
 const COLORS: [(&str, &str); 3] = [("blurple", "Blurple"), ("green", "Green"), ("red", "Red")];
 const RANGES: [(&str, &str); 3] = [("day", "Day"), ("week", "Week"), ("month", "Month")];
+const ALERTS: [(&str, &str); 3] = [
+   ("all", "All messages"),
+   ("mentions", "Only @mentions"),
+   ("none", "Nothing"),
+];
+
+/// How much of a month `range` covers.
+fn filled(range: &str) -> Progress {
+   let at = RANGES.iter().position(|entry| entry.0 == range).unwrap_or(0);
+   #[expect(clippy::cast_precision_loss, reason = "three ranges")]
+   let value = (at + 1) as f32 / RANGES.len() as f32;
+   Progress {
+      value,
+      label: "Range covered".to_owned(),
+   }
+}
 
 /// `entries` as a pick list, `selected` picked.
 fn pick(entries: &[(&str, &str)], selected: &str) -> Select {
@@ -201,6 +221,14 @@ fn open_demo() -> Result<Demo, UiError> {
       root.insert(&label("Range")?, None);
       root.insert(&range, None);
    }
+   let bar = Node::create_progress(Hook::Dialog.into(), &filled("week")).ok();
+   if let Some(bar) = &bar {
+      root.insert(bar, None);
+   }
+   if let Ok(alerts) = Node::create_radio(Hook::Alerts.into(), &pick(&ALERTS, "mentions")) {
+      root.insert(&label("Notifications")?, None);
+      root.insert(&alerts, None);
+   }
 
    let footer = Node::create(Hook::Dialog.into(), &Component::Row(stack(Space::Sm)))?;
    for (tag, label, style) in [
@@ -219,8 +247,8 @@ fn open_demo() -> Result<Demo, UiError> {
    let dialog = open_dialog(
       &Dialog {
          title:    "Example dialog".to_owned(),
-         subtitle: Some("A select and footer buttons from ui.open-dialog".to_owned()),
-         size:     DialogSize::Small,
+         subtitle: Some("Discord's own controls, from ui.open-dialog".to_owned()),
+         size:     DialogSize::Medium,
       },
       &root,
       Some(&footer),
@@ -228,6 +256,7 @@ fn open_demo() -> Result<Demo, UiError> {
    Ok(Demo {
       _dialog: dialog,
       picked,
+      bar,
    })
 }
 
@@ -347,6 +376,13 @@ impl Plugin for Example {
             DEMO.with_borrow(|demo| {
                if let Some(demo) = demo {
                   let _ = demo.picked.update(&picked(value));
+               }
+            });
+         },
+         (Hook::Range, Event::Input(value)) => {
+            DEMO.with_borrow(|demo| {
+               if let Some(bar) = demo.as_ref().and_then(|demo| demo.bar.as_ref()) {
+                  let _ = bar.update_progress(&filled(value));
                }
             });
          },
